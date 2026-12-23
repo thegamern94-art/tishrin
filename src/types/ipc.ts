@@ -55,6 +55,12 @@ export interface AppConfig {
   mascotReactions: boolean;
   lyricsEnabled: boolean;
   otpExtractionEnabled: boolean;
+  qcShowWifi: boolean;
+  qcShowBluetooth: boolean;
+  qcBrightnessMode: 'auto' | 'show' | 'hide';
+  qcShowVolume: boolean;
+  qcBatteryMode: 'auto' | 'show' | 'hide';
+  qcActions: string[];
 }
 
 export interface ProcessMetric {
@@ -81,6 +87,12 @@ export interface TelemetrySnapshot {
   powerSaver: boolean;
   topCpuApps: ProcessMetric[];
   topMemoryApps: ProcessMetric[];
+}
+
+export interface AudioOutputDevice {
+  id: string;
+  name: string;
+  isDefault: boolean;
 }
 
 export interface SystemControlsState {

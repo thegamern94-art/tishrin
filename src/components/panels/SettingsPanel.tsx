@@ -10,12 +10,13 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
-import type { AppConfig, WidgetCategory } from '../../types/ipc';
+import type { AppConfig, SystemControlsState, WidgetCategory } from '../../types/ipc';
 import { api } from '../../lib/tauri';
 import { WIDGET_CATALOG, WIDGET_CATEGORIES } from '../../lib/widgets';
 import { TishrinMascot } from '../TishrinMascot';
+import { QC_ACTION_DEFS } from './QuickControlsPanel';
 
-type Tab = 'general' | 'widgets' | 'connectors' | 'about';
+type Tab = 'general' | 'quick' | 'widgets' | 'connectors' | 'about';
 
 const CONNECTORS: Array<{
   id: string;
@@ -59,10 +60,17 @@ export function SettingsPanel({
   const [savedToast, setSavedToast] = useState('');
   const [revealMap, setRevealMap] = useState<Record<string, boolean>>({});
   const [testState, setTestState] = useState<Record<string, { loading?: boolean; ok?: boolean; msg?: string }>>({});
+  const [hwState, setHwState] = useState<SystemControlsState | null>(null);
 
   useEffect(() => {
     if (config) setDraft(config);
   }, [config]);
+
+  useEffect(() => {
+    if (tab === 'quick') {
+      api.getControls().then(setHwState).catch(() => {});
+    }
+  }, [tab]);
 
   if (!draft) {
     return <div className="p-5 text-[12.5px] text-[var(--ink-2)]">Loading settings…</div>;
@@ -111,11 +119,11 @@ export function SettingsPanel({
           <span className="text-[14.5px] font-medium text-white">Tishrīn Settings</span>
         </div>
         <div className="flex items-center gap-1">
-          {(['general', 'widgets', 'connectors', 'about'] as Tab[]).map((t) => (
+          {(['general', 'quick', 'widgets', 'connectors', 'about'] as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
-              className="px-3 py-1 rounded-full text-[11.5px] font-medium capitalize transition-colors cursor-pointer"
+              className="px-2.5 py-1 rounded-full text-[11.5px] font-medium capitalize transition-colors cursor-pointer"
               style={{
                 background: tab === t ? 'var(--accent)' : 'transparent',
                 color: tab === t ? 'var(--accent-ink)' : 'var(--ink-2)',
@@ -234,6 +242,130 @@ export function SettingsPanel({
               </label>
             </div>
           </>
+        )}
+
+        {tab === 'quick' && (
+          <div className="flex flex-col gap-3">
+            <div className="oriel-card p-3.5 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+              <span className="text-[var(--ink-2)]">Detected hardware:</span>
+              <div className="flex flex-wrap gap-1.5">
+                <span className="px-2.5 py-0.5 rounded-full bg-white/8 text-white">
+                  Brightness:{' '}
+                  {hwState === null
+                    ? 'Checking…'
+                    : hwState.brightnessSupported
+                      ? `Supported (${hwState.brightness ?? 0}%)`
+                      : 'Not supported'}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-white/8 text-white">
+                  Battery:{' '}
+                  {hwState === null
+                    ? 'Checking…'
+                    : hwState.batteryPercent != null
+                      ? `${hwState.batteryPercent}%`
+                      : 'Desktop (none)'}
+                </span>
+              </div>
+            </div>
+
+            <ToggleRow
+              title="Wi-Fi radio toggle tile"
+              subtitle="Click toggles Wi-Fi ON/OFF directly (chevron opens networks)"
+              checked={draft.qcShowWifi ?? true}
+              onChange={(v) => commit({ ...draft, qcShowWifi: v })}
+            />
+            <ToggleRow
+              title="Bluetooth radio toggle tile"
+              subtitle="Click toggles Bluetooth ON/OFF directly (chevron opens devices)"
+              checked={draft.qcShowBluetooth ?? true}
+              onChange={(v) => commit({ ...draft, qcShowBluetooth: v })}
+            />
+            <ToggleRow
+              title="Volume slider"
+              subtitle="Master volume bar with mute button"
+              checked={draft.qcShowVolume ?? true}
+              onChange={(v) => commit({ ...draft, qcShowVolume: v })}
+            />
+
+            <div className="oriel-card p-3.5 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[13px] font-medium text-white">Brightness slider</div>
+                <div className="text-[11px] text-[var(--ink-3)]">
+                  Auto hides it on desktop monitors without WMI brightness
+                </div>
+              </div>
+              <div className="flex gap-1 bg-white/6 p-0.5 rounded-full shrink-0">
+                {(['auto', 'show', 'hide'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    onClick={() => commit({ ...draft, qcBrightnessMode: mode })}
+                    className="px-2.5 py-1 rounded-full text-[11px] capitalize cursor-pointer"
+                    style={{
+                      background: (draft.qcBrightnessMode ?? 'auto') === mode ? 'var(--accent)' : 'transparent',
+                      color: (draft.qcBrightnessMode ?? 'auto') === mode ? 'var(--accent-ink)' : 'var(--ink-2)',
+                    }}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="oriel-card p-3.5 flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[13px] font-medium text-white">Battery card</div>
+                <div className="text-[11px] text-[var(--ink-3)]">
+                  Auto hides it on desktop PCs without a system battery
+                </div>
+              </div>
+              <div className="flex gap-1 bg-white/6 p-0.5 rounded-full shrink-0">
+                {(['auto', 'show', 'hide'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    onClick={() => commit({ ...draft, qcBatteryMode: mode })}
+                    className="px-2.5 py-1 rounded-full text-[11px] capitalize cursor-pointer"
+                    style={{
+                      background: (draft.qcBatteryMode ?? 'auto') === mode ? 'var(--accent)' : 'transparent',
+                      color: (draft.qcBatteryMode ?? 'auto') === mode ? 'var(--accent-ink)' : 'var(--ink-2)',
+                    }}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="oriel-card p-3.5 flex flex-col gap-2.5">
+              <div>
+                <div className="text-[13px] font-medium text-white">Action buttons</div>
+                <div className="text-[11px] text-[var(--ink-3)]">
+                  Choose which native buttons appear in the bottom row (5 per row)
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {QC_ACTION_DEFS.map((a) => {
+                  const cur = draft.qcActions ?? ['mic', 'snip', 'night', 'output', 'lock'];
+                  const enabled = cur.includes(a.id);
+                  return (
+                    <button
+                      key={a.id}
+                      onClick={() => {
+                        const next = enabled ? cur.filter((x) => x !== a.id) : [...cur, a.id];
+                        commit({ ...draft, qcActions: next });
+                      }}
+                      className="px-3 py-1.5 rounded-full text-[11.5px] font-medium cursor-pointer transition-colors"
+                      style={{
+                        background: enabled ? 'var(--accent)' : 'rgba(255,255,255,0.08)',
+                        color: enabled ? 'var(--accent-ink)' : 'var(--ink-2)',
+                      }}
+                    >
+                      {a.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         )}
 
         {tab === 'widgets' && (

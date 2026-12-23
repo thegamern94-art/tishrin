@@ -51,6 +51,12 @@ export const api = {
   setDarkMode: (dark: boolean) => safeInvoke<void>('set_dark_mode', { dark }),
   setKeepAwake: (enabled: boolean) => safeInvoke<void>('set_keep_awake', { enabled }),
   setDnd: (enabled: boolean) => safeInvoke<void>('set_dnd', { enabled }),
+  toggleWifi: () => safeInvoke<boolean>('toggle_wifi'),
+  toggleBluetooth: () => safeInvoke<boolean>('toggle_bluetooth'),
+  toggleNightLight: () => safeInvoke<boolean>('toggle_night_light'),
+  listAudioOutputs: () =>
+    safeInvoke<Array<{ id: string; name: string; isDefault: boolean }>>('list_audio_outputs', undefined, []),
+  setAudioOutput: (deviceId: string) => safeInvoke<void>('set_audio_output', { deviceId }),
   runPowerAction: (action: string) => safeInvoke<void>('run_power_action', { action }),
   launchTarget: (target: string) => safeInvoke<void>('launch_target', { target }),
   copyText: (text: string) => safeInvoke<void>('copy_text', { text }),

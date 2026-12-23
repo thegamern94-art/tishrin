@@ -22,6 +22,24 @@ pub struct CalendarFeed {
     pub enabled: bool,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_auto() -> String {
+    "auto".into()
+}
+
+fn default_qc_actions() -> Vec<String> {
+    vec![
+        "mic".into(),
+        "snip".into(),
+        "night".into(),
+        "output".into(),
+        "lock".into(),
+    ]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -47,6 +65,18 @@ pub struct AppConfig {
     pub mascot_reactions: bool,
     pub lyrics_enabled: bool,
     pub otp_extraction_enabled: bool,
+    #[serde(default = "default_true")]
+    pub qc_show_wifi: bool,
+    #[serde(default = "default_true")]
+    pub qc_show_bluetooth: bool,
+    #[serde(default = "default_auto")]
+    pub qc_brightness_mode: String, // "auto" | "show" | "hide"
+    #[serde(default = "default_true")]
+    pub qc_show_volume: bool,
+    #[serde(default = "default_auto")]
+    pub qc_battery_mode: String, // "auto" | "show" | "hide"
+    #[serde(default = "default_qc_actions")]
+    pub qc_actions: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -115,6 +145,12 @@ impl Default for AppConfig {
             mascot_reactions: true,
             lyrics_enabled: true,
             otp_extraction_enabled: true,
+            qc_show_wifi: true,
+            qc_show_bluetooth: true,
+            qc_brightness_mode: default_auto(),
+            qc_show_volume: true,
+            qc_battery_mode: default_auto(),
+            qc_actions: default_qc_actions(),
         }
     }
 }

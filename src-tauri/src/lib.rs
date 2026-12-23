@@ -149,6 +149,35 @@ fn set_dnd(enabled: bool) {
 }
 
 #[tauri::command]
+async fn toggle_wifi() -> Result<bool, String> {
+    tokio::task::spawn_blocking(|| system::controls::toggle_radio("wifi"))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn toggle_bluetooth() -> Result<bool, String> {
+    tokio::task::spawn_blocking(|| system::controls::toggle_radio("bluetooth"))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn toggle_night_light() -> Result<bool, String> {
+    system::controls::toggle_night_light()
+}
+
+#[tauri::command]
+fn list_audio_outputs() -> Vec<models::AudioOutputDevice> {
+    system::controls::list_audio_outputs()
+}
+
+#[tauri::command]
+fn set_audio_output(device_id: String) -> Result<(), String> {
+    system::controls::set_audio_output(&device_id)
+}
+
+#[tauri::command]
 fn run_power_action(action: String) -> Result<(), String> {
     win32::tray::power_action(&action)
 }
@@ -453,8 +482,35 @@ fn open_panel(
         "calendar" => (390, 540),
         "alerts" => (380, 480),
         "quick_settings" => {
+            let cfg = state.config.lock().unwrap().clone();
             let (bat, _, _, _) = system::telemetry::read_battery();
-            if bat.is_some() { (370, 470) } else { (370, 392) }
+            let show_tiles = cfg.qc_show_wifi || cfg.qc_show_bluetooth;
+            let show_brightness = cfg.qc_brightness_mode == "show"
+                || (cfg.qc_brightness_mode == "auto" && system::controls::is_brightness_supported());
+            let show_battery = cfg.qc_battery_mode == "show"
+                || (cfg.qc_battery_mode == "auto" && bat.is_some());
+            let action_rows = if cfg.qc_actions.is_empty() {
+                0
+            } else {
+                (cfg.qc_actions.len() as i32 + 4) / 5
+            };
+            let mut h = 92; // header + vertical padding
+            if show_tiles {
+                h += 118;
+            }
+            if show_brightness {
+                h += 44;
+            }
+            if cfg.qc_show_volume {
+                h += 44;
+            }
+            if show_battery {
+                h += 70;
+            }
+            if action_rows > 0 {
+                h += action_rows * 72;
+            }
+            (370, h.clamp(160, 620))
         },
         "home" => (410, 665),
         _ => (380, 420),
@@ -851,6 +907,11 @@ pub fn run() {
             set_dark_mode,
             set_keep_awake,
             set_dnd,
+            toggle_wifi,
+            toggle_bluetooth,
+            toggle_night_light,
+            list_audio_outputs,
+            set_audio_output,
             run_power_action,
             launch_target,
             copy_text,
@@ -919,6 +980,10 @@ pub fn run() {
             let cfg_snap = handle.state::<AppState>().config.lock().unwrap().clone();
 
             position_bar_window(&handle, &cfg_snap.bar_position);
+            // Warm up brightness WMI support cache in background so Quick Controls opens instantaneously
+            tauri::async_runtime::spawn_blocking(|| {
+                let _ = system::controls::is_brightness_supported();
+            });
             if cfg_snap.hide_windows_taskbar {
                 win32::taskbar::hide_windows_taskbar();
                 win32::taskbar::reclaim_work_area(&cfg_snap.bar_position, bar_height_px());
