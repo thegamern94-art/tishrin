@@ -16,7 +16,6 @@ import type {
   TelemetrySnapshot,
   ThemePalette,
   TodoItem,
-  TotpCodeView,
   WallpaperEntry,
   WeatherData,
   WindowInfo,
@@ -83,12 +82,6 @@ export const api = {
   deleteNote: (id: string) => safeInvoke<void>('delete_note', { id }),
   listNotifications: () => safeInvoke<NotificationItem[]>('list_notifications', undefined, []),
   clearNotifications: () => safeInvoke<void>('clear_notifications'),
-  listTotp: () => safeInvoke<TotpCodeView[]>('list_totp', undefined, []),
-  addTotp: (issuer: string, label: string, secretOrUri: string) =>
-    safeInvoke<TotpCodeView>('add_totp', { issuer, label, secretOrUri }),
-  deleteTotp: (id: string) => safeInvoke<void>('delete_totp', { id }),
-  showTotpInPill: (code: string, issuer: string, secondsRemaining: number) =>
-    safeInvoke<void>('show_totp_in_pill', { code, issuer, secondsRemaining }),
   getWeather: (city: string) => safeInvoke<WeatherData>('get_weather', { city }),
   getBluetoothDevices: () => safeInvoke<BluetoothDevice[]>('get_bluetooth_devices', undefined, []),
   searchFineArt: (query: string, page = 1) =>

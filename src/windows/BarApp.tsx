@@ -79,19 +79,10 @@ export function BarApp() {
     safeListen<TelemetrySnapshot>('telemetry:updated', setTelemetry).then((u) => unsubs.push(u));
     safeListen<MediaState>('media:updated', setMedia).then((u) => unsubs.push(u));
     safeListen<NotificationItem>('notification:new', (n) => {
-      if (n.otpCode) {
-        setActiveOtp(n);
-        setMascotMood('happy');
-        window.setTimeout(() => setMascotMood('idle'), 1400);
-        window.setTimeout(() => {
-          setActiveOtp((cur) => (cur?.id === n.id ? null : cur));
-        }, 120_000);
-      } else {
-        setToast(n);
-        window.setTimeout(() => {
-          setToast((cur) => (cur?.id === n.id ? null : cur));
-        }, 6500);
-      }
+      setToast(n);
+      window.setTimeout(() => {
+        setToast((cur) => (cur?.id === n.id ? null : cur));
+      }, 5500);
     }).then((u) => unsubs.push(u));
     safeListen<MeetingAlert>('pill:meeting', (m) => setMeeting(m)).then((u) => unsubs.push(u));
     safeListen<{ seconds: number; label: string }>('pill:timer', ({ seconds, label }) => {

@@ -207,12 +207,6 @@ export function SettingsPanel({
               onChange={(v) => commit({ ...draft, lyricsEnabled: v })}
             />
             <ToggleRow
-              title="Local OTP login code extraction"
-              subtitle="100% on-device regex detection from Windows notifications"
-              checked={draft.otpExtractionEnabled}
-              onChange={(v) => commit({ ...draft, otpExtractionEnabled: v })}
-            />
-            <ToggleRow
               title="24-hour clock"
               subtitle="Use 14:30 instead of 2:30 PM"
               checked={draft.timeFormat24h}

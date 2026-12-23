@@ -330,50 +330,6 @@ fn delete_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn list_totp(state: State<'_, AppState>) -> Result<Vec<TotpCodeView>, String> {
-    let raw = state.db.list_totp_raw()?;
-    let mut out = Vec::new();
-    for (id, issuer, label, secret) in raw {
-        if let Ok(view) = notify::totp::generate_totp_now(&id, &issuer, &label, &secret) {
-            out.push(view);
-        }
-    }
-    Ok(out)
-}
-
-#[tauri::command]
-fn add_totp(
-    state: State<'_, AppState>,
-    issuer: String,
-    label: String,
-    secret_or_uri: String,
-) -> Result<TotpCodeView, String> {
-    let (iss, lbl, secret) = notify::totp::parse_totp_input(&issuer, &label, &secret_or_uri)?;
-    let id = state.db.add_totp_account(&iss, &lbl, &secret)?;
-    notify::totp::generate_totp_now(&id, &iss, &lbl, &secret)
-}
-
-#[tauri::command]
-fn delete_totp(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state.db.delete_totp_account(&id)
-}
-
-#[tauri::command]
-fn show_totp_in_pill(app: AppHandle, code: String, issuer: String, seconds_remaining: u8) {
-    let now = chrono::Utc::now().timestamp_millis();
-    let item = NotificationItem {
-        id: format!("totp-{}", now),
-        app_name: issuer.clone(),
-        title: format!("{issuer} 2FA"),
-        body: "Authenticator code".into(),
-        timestamp_ms: now,
-        otp_code: Some(code),
-        otp_expires_ms: Some(now + (seconds_remaining as i64) * 1000),
-    };
-    let _ = app.emit("notification:new", &item);
-}
-
-#[tauri::command]
 fn clear_notifications(state: State<'_, AppState>) -> Result<(), String> {
     state.db.clear_notifications()
 }
@@ -495,7 +451,7 @@ fn open_panel(
         "search" | "all_apps" => (560, 460),
         "settings" => (680, 560),
         "calendar" => (390, 540),
-        "authenticator" => (400, 540),
+        "alerts" => (380, 480),
         "quick_settings" => (370, 470),
         "home" => (410, 665),
         _ => (380, 420),
@@ -721,15 +677,7 @@ fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<Tele
         let mut tick = tokio::time::interval(Duration::from_secs(3));
         loop {
             tick.tick().await;
-            let otp_enabled = app_n
-                .state::<AppState>()
-                .config
-                .lock()
-                .unwrap()
-                .otp_extraction_enabled;
-            let fresh = tauri::async_runtime::spawn_blocking(move || {
-                notify::listener::poll_windows_notifications(otp_enabled)
-            })
+            let fresh = tauri::async_runtime::spawn_blocking(notify::listener::poll_windows_notifications)
             .await
             .unwrap_or_default();
             for item in fresh {
@@ -903,10 +851,6 @@ pub fn run() {
             delete_note,
             list_notifications,
             clear_notifications,
-            list_totp,
-            add_totp,
-            delete_totp,
-            show_totp_in_pill,
             get_weather,
             get_bluetooth_devices,
             search_fine_art,

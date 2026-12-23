@@ -120,17 +120,6 @@ pub struct LyricLine {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TotpCodeView {
-    pub id: String,
-    pub issuer: String,
-    pub label: String,
-    pub code: String,
-    pub seconds_remaining: u8,
-    pub period: u8,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct NotificationItem {
     pub id: String,
     pub app_name: String,
