@@ -110,6 +110,15 @@ pub struct ProcessMetric {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct KeyboardLayoutInfo {
+    pub hkl: u64,
+    pub code: String,
+    pub name: String,
+    pub is_active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AudioOutputDevice {
     pub id: String,
     pub name: String,

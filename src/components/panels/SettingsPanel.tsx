@@ -85,8 +85,15 @@ export function SettingsPanel({
 
   const toggleBarWidget = (side: 'left' | 'right', id: string) => {
     const key = side === 'left' ? 'leftWidgets' : 'rightWidgets';
+    const aliases =
+      id === 'clocks'
+        ? ['clocks', 'world_clock']
+        : id === 'disk'
+          ? ['disk', 'storage']
+          : [id];
     const cur = draft[key];
-    const nextList = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+    const hasAny = aliases.some((a) => cur.includes(a));
+    const nextList = hasAny ? cur.filter((x) => !aliases.includes(x)) : [...cur, id];
     commit({ ...draft, [key]: nextList });
   };
 
@@ -381,6 +388,7 @@ export function SettingsPanel({
                   'bin',
                   'snip',
                   'osk',
+                  'keyboard',
                   'awake',
                   'dnd',
                   'night',

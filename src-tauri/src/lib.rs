@@ -177,6 +177,16 @@ fn set_audio_output(device_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn list_keyboard_layouts() -> Vec<models::KeyboardLayoutInfo> {
+    system::controls::list_keyboard_layouts()
+}
+
+#[tauri::command]
+fn set_keyboard_layout(hkl: u64) -> Result<(), String> {
+    system::controls::set_keyboard_layout(hkl)
+}
+
+#[tauri::command]
 fn run_power_action(action: String) -> Result<(), String> {
     win32::tray::power_action(&action)
 }
@@ -941,6 +951,8 @@ pub fn run() {
             toggle_night_light,
             list_audio_outputs,
             set_audio_output,
+            list_keyboard_layouts,
+            set_keyboard_layout,
             run_power_action,
             launch_target,
             copy_text,

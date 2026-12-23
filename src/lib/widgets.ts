@@ -154,7 +154,7 @@ const RAW_ORIEL: Array<[string, string, WidgetCategory, string, boolean?]> = [
   ['cpu-top', 'Top processor apps', 'System', 'Top 5 CPU-consuming processes'],
   ['ram-top', 'Top memory apps', 'System', 'Top 5 RAM-consuming processes'],
   ['tray', 'Tray', 'System', 'Quick access to Tishrīn controls & tray'],
-  ['keyboard', 'Keyboard layout', 'System', 'Open Windows typing/language settings'],
+  ['keyboard', 'Keyboard layout', 'System', 'Switch installed Windows keyboard languages', true],
   ['temp', 'Temperature', 'System', 'System & weather temperature readout'],
   ['toggles', 'Quick toggles', 'System', 'Dark mode, DND, Awake & Mic toggles', true],
   ['brightness', 'Brightness', 'System', 'Display brightness slider'],

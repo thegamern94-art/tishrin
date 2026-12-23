@@ -79,6 +79,7 @@ export function BarApp() {
   const [aiUsage, setAiUsage] = useState<AiUsageSnapshot | null>(null);
   const [awakeOn, setAwakeOn] = useState(false);
   const [dndOn, setDndOn] = useState(false);
+  const [kbdLayouts, setKbdLayouts] = useState<Array<{ hkl: number; code: string; name: string; isActive: boolean }>>([]);
   const [now, setNow] = useState(() => new Date());
   const [toast, setToast] = useState<NotificationItem | null>(null);
   const [activeOtp, setActiveOtp] = useState<NotificationItem | null>(null);
@@ -101,6 +102,7 @@ export function BarApp() {
     api.getMedia().then(setMedia).catch(() => {});
     api.getGithubSummary().then(setGithub).catch(() => {});
     api.getAiUsage().then(setAiUsage).catch(() => {});
+    api.listKeyboardLayouts().then(setKbdLayouts).catch(() => {});
     api.listTaskbarPinned().then(setTaskbarPinned).catch(() => {});
     const aiInterval = window.setInterval(() => {
       api.getAiUsage().then(setAiUsage).catch(() => {});
@@ -326,19 +328,29 @@ export function BarApp() {
             <Sparkline data={telemetry?.cpuHistory ?? []} />
           </button>
         );
-      case 'gpu':
+      case 'gpu': {
+        const gPct = telemetry?.gpuPercent != null ? Math.round(telemetry.gpuPercent) : null;
         return (
           <button
             key={rawId}
             onMouseEnter={() => setInteractive(true)}
             onClick={(e) => openFromEl('widget', e, 'gpu')}
             className={pillCls}
-            title="Graphics"
+            title={telemetry?.gpuName ? `${telemetry.gpuName}${gPct != null ? ` (${gPct}%)` : ''}` : 'Graphics'}
           >
             <Gauge size={13} className="text-[var(--ink-2)]" />
-            <span className="text-white">GPU</span>
+            <span className="text-white">{gPct != null ? `${gPct}%` : '—'}</span>
+            {gPct != null && (
+              <span className="w-7 h-1 rounded-full bg-white/15 overflow-hidden hidden lg:inline-flex">
+                <span
+                  className="h-full rounded-full transition-all duration-500"
+                  style={{ width: `${Math.min(100, gPct)}%`, background: '#38bdf8' }}
+                />
+              </span>
+            )}
           </button>
         );
+      }
       case 'battery':
         if (telemetry?.batteryPercent == null) return null;
         return (
@@ -606,11 +618,36 @@ export function BarApp() {
             onMouseEnter={() => setInteractive(true)}
             onClick={() => api.runPowerAction('osk').catch(() => {})}
             className={iconPillCls}
-            title="On-screen keyboard"
+            title="Touch Keyboard"
           >
             <Keyboard size={14} />
           </button>
         );
+      case 'keyboard': {
+        const active = kbdLayouts.find((k) => k.isActive) || kbdLayouts[0];
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={async () => {
+              const list = await api.listKeyboardLayouts().catch(() => kbdLayouts);
+              setKbdLayouts(list);
+              if (list.length > 1) {
+                const idx = list.findIndex((k) => k.isActive);
+                const next = list[(idx + 1) % list.length];
+                await api.setKeyboardLayout(next.hkl).catch(() => {});
+                setKbdLayouts(list.map((k) => ({ ...k, isActive: k.hkl === next.hkl })));
+              } else {
+                api.launchTarget('ms-settings:regionlanguage').catch(() => {});
+              }
+            }}
+            className={pillCls}
+            title={active ? `Keyboard: ${active.name} (click to switch)` : 'Keyboard language'}
+          >
+            <span className="text-white font-semibold">{active?.code || 'ENG'}</span>
+          </button>
+        );
+      }
       case 'awake':
         return (
           <button

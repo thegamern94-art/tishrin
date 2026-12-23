@@ -75,7 +75,63 @@ pub fn power_action(action: &str) -> Result<(), String> {
                 launch_target("ms-screenclip:")?;
             }
             "osk" => {
-                launch_target("osk.exe")?;
+                #[cfg(windows)]
+                {
+                    let tabtip = r"C:\Program Files\Common Files\microsoft shared\ink\TabTip.exe";
+                    if std::path::Path::new(tabtip).exists() {
+                        // Start TabTip host if not running, then toggle modern Windows 11 Touch Keyboard via ITipInvocation
+                        let _ = Command::new(tabtip).spawn();
+                        unsafe {
+                            use windows::core::{GUID, HRESULT};
+                            use windows::Win32::Foundation::HWND;
+                            use windows::Win32::System::Com::{
+                                CoCreateInstance, CoInitializeEx, CLSCTX_LOCAL_SERVER,
+                                COINIT_MULTITHREADED,
+                            };
+                            use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
+
+                            #[repr(C)]
+                            struct ITipInvocationVtbl {
+                                _iu: [usize; 3],
+                                toggle: unsafe extern "system" fn(*mut std::ffi::c_void, HWND) -> HRESULT,
+                            }
+                            #[repr(C)]
+                            struct RawTip {
+                                vtbl: *const ITipInvocationVtbl,
+                            }
+
+                            const CLSID_UIHOST: GUID =
+                                GUID::from_u128(0x4ce576fa_83dc_4f88_951c_9d0782b4e376);
+                            const IID_TIP_INVOCATION: GUID =
+                                GUID::from_u128(0x37c994e7_432b_4834_a2f7_dce1f13b834b);
+
+                            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                            if let Ok(obj) = CoCreateInstance::<_, windows::core::IUnknown>(
+                                &CLSID_UIHOST,
+                                None,
+                                CLSCTX_LOCAL_SERVER,
+                            ) {
+                                let mut raw_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+                                if windows::core::Interface::query(
+                                    &obj,
+                                    &IID_TIP_INVOCATION,
+                                    &mut raw_ptr,
+                                )
+                                .is_ok()
+                                    && !raw_ptr.is_null()
+                                {
+                                    let tip = raw_ptr as *mut RawTip;
+                                    let _ = ((*(*tip).vtbl).toggle)(raw_ptr, GetDesktopWindow());
+                                    let rel: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
+                                        std::mem::transmute((*(*tip).vtbl)._iu[2]);
+                                    rel(raw_ptr);
+                                }
+                            }
+                        }
+                    } else {
+                        launch_target("osk.exe")?;
+                    }
+                }
             }
             "desktop" => {
                 Command::new("powershell")

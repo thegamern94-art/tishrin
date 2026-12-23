@@ -62,6 +62,13 @@ export const api = {
   listAudioOutputs: () =>
     safeInvoke<Array<{ id: string; name: string; isDefault: boolean }>>('list_audio_outputs', undefined, []),
   setAudioOutput: (deviceId: string) => safeInvoke<void>('set_audio_output', { deviceId }),
+  listKeyboardLayouts: () =>
+    safeInvoke<Array<{ hkl: number; code: string; name: string; isActive: boolean }>>(
+      'list_keyboard_layouts',
+      undefined,
+      [],
+    ),
+  setKeyboardLayout: (hkl: number) => safeInvoke<void>('set_keyboard_layout', { hkl }),
   runPowerAction: (action: string) => safeInvoke<void>('run_power_action', { action }),
   launchTarget: (target: string) => safeInvoke<void>('launch_target', { target }),
   copyText: (text: string) => safeInvoke<void>('copy_text', { text }),

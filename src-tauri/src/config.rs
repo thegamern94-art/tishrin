@@ -100,13 +100,12 @@ impl Default for AppConfig {
             left_widgets: vec![
                 "memory".into(),
                 "cpu".into(),
-                "battery".into(),
-                "status".into(),
+                "gpu".into(),
             ],
             right_widgets: vec![
                 "wallpaper".into(),
                 "ai_usage".into(),
-                "world_clock".into(),
+                "desktop".into(),
             ],
             pinned_apps: vec![
                 PinnedApp {

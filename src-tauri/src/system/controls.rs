@@ -1,4 +1,4 @@
-use crate::models::{AudioOutputDevice, SystemControlsState};
+use crate::models::{AudioOutputDevice, KeyboardLayoutInfo, SystemControlsState};
 use crate::system::telemetry::read_battery;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -635,6 +635,73 @@ pub fn set_audio_output(device_id: &str) -> Result<(), String> {
         let _ = device_id;
         Err("Unsupported OS".into())
     }
+}
+
+pub fn list_keyboard_layouts() -> Vec<KeyboardLayoutInfo> {
+    let mut out = Vec::new();
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL};
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+        let fg = GetForegroundWindow();
+        let tid = GetWindowThreadProcessId(fg, None);
+        let active = GetKeyboardLayout(tid);
+        let count = GetKeyboardLayoutList(None);
+        if count > 0 {
+            let mut list = vec![HKL::default(); count as usize];
+            let filled = GetKeyboardLayoutList(Some(&mut list)) as usize;
+            for hkl in list.into_iter().take(filled) {
+                let raw = hkl.0 as usize as u64;
+                let lang_id = (raw & 0xFFFF) as u16;
+                let (code, name) = match lang_id & 0x03FF {
+                    0x09 => ("ENG", "English"),
+                    0x0C => ("FRA", "French"),
+                    0x01 => ("ARA", "Arabic"),
+                    0x07 => ("DEU", "German"),
+                    0x0A => ("SPA", "Spanish"),
+                    0x10 => ("ITA", "Italian"),
+                    0x16 => ("POR", "Portuguese"),
+                    0x19 => ("RUS", "Russian"),
+                    0x11 => ("JPN", "Japanese"),
+                    0x12 => ("KOR", "Korean"),
+                    0x04 => ("ZHO", "Chinese"),
+                    0x1F => ("TUR", "Turkish"),
+                    _ => ("KBD", "Keyboard"),
+                };
+                out.push(KeyboardLayoutInfo {
+                    hkl: raw,
+                    code: code.to_string(),
+                    name: name.to_string(),
+                    is_active: hkl.0 == active.0,
+                });
+            }
+        }
+    }
+    out
+}
+
+pub fn set_keyboard_layout(hkl: u64) -> Result<(), String> {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, PostMessageW, WM_INPUTLANGCHANGEREQUEST,
+        };
+        let fg = GetForegroundWindow();
+        if !fg.0.is_null() {
+            let _ = PostMessageW(
+                fg,
+                WM_INPUTLANGCHANGEREQUEST,
+                WPARAM(0),
+                LPARAM(hkl as isize),
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hkl;
+    }
+    Ok(())
 }
 
 pub fn get_local_ip() -> String {
