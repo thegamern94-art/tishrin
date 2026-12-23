@@ -58,6 +58,7 @@ export const api = {
   mediaAction: (action: string) => safeInvoke<void>('media_action', { action }),
   mediaSeek: (seconds: number) => safeInvoke<void>('media_seek', { seconds }),
   getAppIcon: (target: string) => safeInvoke<string | null>('get_app_icon', { target }, null),
+  listTaskbarPinned: () => safeInvoke<InstalledApp[]>('list_taskbar_pinned', undefined, []),
   listWindows: (includePreviews: boolean) => safeInvoke<WindowInfo[]>('list_windows', { includePreviews }, []),
   activateWindow: (hwnd: number) => safeInvoke<void>('activate_window', { hwnd }),
   closeWindow: (hwnd: number) => safeInvoke<void>('close_window', { hwnd }),

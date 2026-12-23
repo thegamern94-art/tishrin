@@ -193,11 +193,22 @@ fn get_app_icon(target: String) -> Option<String> {
 }
 
 #[tauri::command]
+fn list_taskbar_pinned() -> Vec<InstalledApp> {
+    win32::icons::list_windows_taskbar_pinned()
+}
+
+#[tauri::command]
 fn list_windows(include_previews: bool) -> Vec<WindowInfo> {
     let mut wins = win32::windows::list_windows(include_previews);
     for w in &mut wins {
-        if !w.exe_path.is_empty() {
-            w.icon_data_url = win32::icons::extract_app_icon_png(&w.exe_path);
+        // Resolve ApplicationFrameHost ("Settings", etc.) by title for clean real icons!
+        let exe_key = if w.exe_path.to_lowercase().contains("applicationframehost") && !w.title.is_empty() {
+            w.title.as_str()
+        } else {
+            w.exe_path.as_str()
+        };
+        if !exe_key.is_empty() {
+            w.icon_data_url = win32::icons::extract_app_icon_png(exe_key);
         }
     }
     wins
@@ -742,6 +753,7 @@ pub fn run() {
             media_action,
             media_seek,
             get_app_icon,
+            list_taskbar_pinned,
             list_windows,
             activate_window,
             close_window,

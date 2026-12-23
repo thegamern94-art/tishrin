@@ -15,12 +15,14 @@ import type {
   AppConfig,
   BluetoothDevice,
   GithubSummary,
+  InstalledApp,
   MediaState,
   MeetingAlert,
   NotificationItem,
   TelemetrySnapshot,
   ThemePalette,
   WeatherData,
+  WindowInfo,
 } from '../types/ipc';
 import { api, applyThemePalette, safeListen } from '../lib/tauri';
 import { formatTimeShort, resolvePillMode } from '../lib/pillQueue';
@@ -57,7 +59,8 @@ export function BarApp() {
   const [headphones, setHeadphones] = useState<BluetoothDevice | null>(null);
   const [timer, setTimer] = useState<ActiveTimer | null>(null);
   const [dragOverCount, setDragOverCount] = useState(0);
-  const [runningExeNames, setRunningExeNames] = useState<Set<string>>(new Set());
+  const [taskbarPinned, setTaskbarPinned] = useState<InstalledApp[]>([]);
+  const [liveWindows, setLiveWindows] = useState<WindowInfo[]>([]);
   const [mascotMood, setMascotMood] = useState<'idle' | 'happy' | 'sleepy'>('idle');
   const hoverTimerRef = useRef<number | null>(null);
 
@@ -68,6 +71,7 @@ export function BarApp() {
     api.getTelemetry().then(setTelemetry).catch(() => {});
     api.getMedia().then(setMedia).catch(() => {});
     api.getGithubSummary().then(setGithub).catch(() => {});
+    api.listTaskbarPinned().then(setTaskbarPinned).catch(() => {});
 
     const unsubs: Array<() => void> = [];
     safeListen<AppConfig>('config:updated', setConfig).then((u) => unsubs.push(u));
@@ -135,21 +139,15 @@ export function BarApp() {
     return () => window.clearInterval(id);
   }, [config?.weatherCity]);
 
-  // Running windows dots
+  // Running windows (merged directly into dock just like real Windows 11 taskbar!)
   useEffect(() => {
     const load = () => {
       api.listWindows(false).then((wins) => {
-        const s = new Set<string>();
-        wins.forEach((w) => {
-          s.add(w.appName.toLowerCase());
-          const exe = w.exePath.split(/[\\/]/).pop()?.replace(/\.exe$/i, '').toLowerCase();
-          if (exe) s.add(exe);
-        });
-        setRunningExeNames(s);
+        setLiveWindows(wins);
       }).catch(() => {});
     };
     load();
-    const id = window.setInterval(load, 4000);
+    const id = window.setInterval(load, 2500);
     return () => window.clearInterval(id);
   }, []);
 
@@ -227,11 +225,94 @@ export function BarApp() {
   const pinnedApps = config?.pinnedApps ?? [];
   const primaryWorldClock = formatWorldClock(config?.worldClocks?.[0] ?? 'Europe/London', now, use24h);
 
-  const isAppRunning = (name: string, path: string) => {
-    const n = name.toLowerCase();
-    const p = path.replace(/\.exe$/i, '').toLowerCase();
-    return runningExeNames.has(n) || runningExeNames.has(p) || (n === 'files' && runningExeNames.has('file explorer'));
-  };
+  // Merge REAL Windows 11 pinned taskbar apps + live running windows (zero duplicates!)
+  const dockItems = useMemo(() => {
+    type DockEntry = {
+      key: string;
+      name: string;
+      path: string;
+      iconDataUrl?: string | null;
+      hwnd?: number;
+      running: boolean;
+    };
+    const norm = (s: string) => s.toLowerCase().replace(/\.exe$|\.lnk$/g, '').replace(/\s+/g, '');
+    const items: DockEntry[] = [];
+    const matchedHwnds = new Set<number>();
+
+    const sourcePins = taskbarPinned.length > 0 ? taskbarPinned : pinnedApps.map((p) => ({
+      id: p.id,
+      name: p.name,
+      path: p.path,
+      kind: 'pinned',
+      iconDataUrl: null,
+    }));
+
+    const matchesWindow = (pinName: string, pinPath: string, w: WindowInfo) => {
+      const pn = norm(pinName);
+      const wn = norm(w.appName);
+      const wt = norm(w.title);
+      const exe = norm(w.exePath.split(/[\\/]/).pop() || '');
+      if (pn.includes('explorer') && (exe.includes('explorer') || wn.includes('explorer'))) return true;
+      if (pn.includes('edge') && (exe === 'msedge' || wn.includes('edge'))) return true;
+      if (pn.includes('discord') && (exe === 'discord' || wn.includes('discord'))) return true;
+      if (pn.includes('notepad') && (exe === 'notepad' || wn.includes('notepad'))) return true;
+      if (pn.includes('terminal') && (exe === 'windowsterminal' || exe === 'wt')) return true;
+      if (pn === wn || pn === exe || (pn.length >= 4 && wt.includes(pn))) return true;
+      const pp = norm(pinPath.split(/[\\/]/).pop() || '');
+      return pp.length >= 3 && pp === exe;
+    };
+
+    for (const pin of sourcePins) {
+      const hit = liveWindows.find((w) => !matchedHwnds.has(w.hwnd) && matchesWindow(pin.name, pin.path, w));
+      if (hit) matchedHwnds.add(hit.hwnd);
+      // Mark all additional windows of same app as matched so dock never duplicates Edge/Explorer
+      liveWindows.forEach((w) => {
+        if (matchesWindow(pin.name, pin.path, w)) matchedHwnds.add(w.hwnd);
+      });
+      items.push({
+        key: `pin-${pin.id}`,
+        name: pin.name,
+        path: pin.path,
+        iconDataUrl: pin.iconDataUrl || hit?.iconDataUrl || null,
+        hwnd: hit?.hwnd,
+        running: Boolean(hit),
+      });
+    }
+
+    // Add live running unpinned apps (e.g., Antigravity, Settings, Notepad, Steam!) deduplicated by app
+    const seenLive = new Set<string>();
+    for (const w of liveWindows) {
+      if (matchedHwnds.has(w.hwnd)) continue;
+      const lowTitle = w.title.toLowerCase();
+      const exe = (w.exePath.split(/[\\/]/).pop() || '').toLowerCase();
+      if (exe === 'applicationframehost.exe' && lowTitle === 'settings') {
+        if (seenLive.has('settings')) continue;
+        seenLive.add('settings');
+        items.push({
+          key: 'live-settings',
+          name: 'Settings',
+          path: 'ms-settings:',
+          iconDataUrl: w.iconDataUrl,
+          hwnd: w.hwnd,
+          running: true,
+        });
+        continue;
+      }
+      if (exe.includes('textinputhost') || exe.includes('razerappengine') || exe.includes('tishrin')) continue;
+      const groupKey = norm(w.appName || exe);
+      if (!groupKey || seenLive.has(groupKey)) continue;
+      seenLive.add(groupKey);
+      items.push({
+        key: `live-${groupKey}`,
+        name: w.appName === 'ApplicationFrameHost' ? w.title : w.appName,
+        path: w.exePath,
+        iconDataUrl: w.iconDataUrl,
+        hwnd: w.hwnd,
+        running: true,
+      });
+    }
+    return items.slice(0, 10);
+  }, [taskbarPinned, pinnedApps, liveWindows]);
 
   const handlePillHoverEnter = () => {
     if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
@@ -400,25 +481,28 @@ export function BarApp() {
 
           <span className="w-px h-4 bg-white/14 mx-0.5" />
 
-          {pinnedApps.map((app) => {
-            const running = isAppRunning(app.name, app.path);
-            return (
-              <button
-                key={app.id}
-                onClick={() => api.launchTarget(app.path).catch(() => {})}
-                className="oriel-dock-icon relative w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer"
-                title={app.name}
-              >
-                <AppGlyph path={app.path} iconKey={app.iconKey} name={app.name} size={20} />
-                {running && (
-                  <span
-                    className="absolute bottom-[1px] w-1 h-1 rounded-full"
-                    style={{ background: 'var(--accent)' }}
-                  />
-                )}
-              </button>
-            );
-          })}
+          {dockItems.map((item) => (
+            <button
+              key={item.key}
+              onClick={() => {
+                if (item.hwnd) {
+                  api.activateWindow(item.hwnd).catch(() => api.launchTarget(item.path).catch(() => {}));
+                } else {
+                  api.launchTarget(item.path).catch(() => {});
+                }
+              }}
+              className="oriel-dock-icon relative w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer"
+              title={item.name}
+            >
+              <AppGlyph path={item.path} dataUrl={item.iconDataUrl} name={item.name} size={20} />
+              {item.running && (
+                <span
+                  className="absolute bottom-[1px] w-1 h-1 rounded-full"
+                  style={{ background: 'var(--accent)' }}
+                />
+              )}
+            </button>
+          ))}
         </div>
 
         {rightWidgets.includes('wallpaper') && (
@@ -444,7 +528,7 @@ export function BarApp() {
           <button
             onMouseEnter={() => setInteractive(true)}
             onClick={(e) => openFromEl('widget', e, 'github')}
-            className="oriel-pill h-9 rounded-full px-3 hidden lg:flex items-center gap-2 text-[11.5px] font-medium tabular-nums whitespace-nowrap cursor-pointer"
+            className="oriel-pill h-9 rounded-full px-3 hidden xl:flex items-center gap-2 text-[11.5px] font-medium tabular-nums whitespace-nowrap cursor-pointer"
             title="GitHub activity"
           >
             <Github size={13} className="text-white" />
