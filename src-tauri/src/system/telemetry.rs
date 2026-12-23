@@ -118,11 +118,14 @@ pub fn read_battery() -> (Option<u8>, bool, Option<u32>, bool) {
         use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
         let mut status = SYSTEM_POWER_STATUS::default();
         if GetSystemPowerStatus(&mut status).is_ok() {
-            let pct = if status.BatteryLifePercent <= 100 {
-                Some(status.BatteryLifePercent)
-            } else {
-                None
-            };
+            // BatteryFlag 128 (0x80) = no system battery (desktop PC), 255 = unknown
+            let no_battery = (status.BatteryFlag & 128) != 0
+                || status.BatteryFlag == 255
+                || status.BatteryLifePercent > 100;
+            if no_battery {
+                return (None, true, None, false);
+            }
+            let pct = Some(status.BatteryLifePercent);
             let charging = status.ACLineStatus == 1;
             let mins = if status.BatteryLifeTime != u32::MAX && status.BatteryLifeTime > 0 {
                 Some(status.BatteryLifeTime / 60)

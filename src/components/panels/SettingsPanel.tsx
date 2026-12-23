@@ -257,13 +257,37 @@ export function SettingsPanel({
               {WIDGET_CATALOG.filter((w) => w.category === widgetCat).map((w) => {
                 const pinnedLeft = draft.leftWidgets.includes(w.id);
                 const pinnedRight = draft.rightWidgets.includes(w.id);
+                const openWidget = () => {
+                  if (w.id === 'wallpaper') {
+                    api.openPanel('wallpaper');
+                  } else if (w.id === 'calendar') {
+                    api.openPanel('calendar');
+                  } else if (w.id === 'search') {
+                    api.openPanel('search');
+                  } else if (w.id === 'apps') {
+                    api.openPanel('all_apps');
+                  } else if (w.id === 'notices' || w.id === 'tray') {
+                    api.openPanel('alerts');
+                  } else if (w.id === 'toggles' || w.id === 'brightness') {
+                    api.openPanel('quick_settings');
+                  } else {
+                    api.openPanel('widget', w.id);
+                  }
+                };
                 return (
-                  <div key={w.id} className="oriel-card p-3 flex flex-col justify-between gap-2">
+                  <div
+                    key={w.id}
+                    onClick={openWidget}
+                    className="oriel-card oriel-card-interactive p-3 flex flex-col justify-between gap-2 cursor-pointer"
+                  >
                     <div>
-                      <div className="text-[12.5px] font-medium text-white">{w.name}</div>
+                      <div className="text-[12.5px] font-medium text-white flex items-center justify-between gap-1">
+                        <span className="truncate">{w.name}</span>
+                        <span className="text-[10px] text-[var(--ink-3)] shrink-0">Open →</span>
+                      </div>
                       <div className="text-[10.5px] text-[var(--ink-3)] leading-snug mt-0.5">{w.description}</div>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                       {w.pinnable && (
                         <button
                           onClick={() =>
@@ -286,7 +310,7 @@ export function SettingsPanel({
                           onClick={() => api.launchTarget(w.dashboardUrl!)}
                           className="px-2.5 py-1 rounded-full bg-white/8 hover:bg-white/14 text-[10.5px] text-white inline-flex items-center gap-1 cursor-pointer"
                         >
-                          Open <ExternalLink size={10} />
+                          Web <ExternalLink size={10} />
                         </button>
                       )}
                     </div>

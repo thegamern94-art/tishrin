@@ -225,34 +225,36 @@ export function QuickControlsPanel({
         </div>
       </div>
 
-      {/* Battery card with thick pill bar + Saver leaf toggle */}
-      <div className="oriel-card px-4 py-3 flex items-center justify-between gap-3">
-        <div className="leading-tight shrink-0">
-          <div className="text-[18px] font-medium text-white tabular-nums">
-            {state?.batteryPercent != null ? `${state.batteryPercent}%` : 'AC'}
+      {/* Battery card — ONLY shown on laptops/devices with a real system battery! */}
+      {state?.batteryPercent != null && (
+        <div className="oriel-card px-4 py-3 flex items-center justify-between gap-3">
+          <div className="leading-tight shrink-0">
+            <div className="text-[18px] font-medium text-white tabular-nums">
+              {state.batteryPercent}%
+            </div>
+            <div className="text-[10.5px] text-[var(--ink-2)]">{batteryText}</div>
           </div>
-          <div className="text-[10.5px] text-[var(--ink-2)]">{batteryText}</div>
-        </div>
-        <div className="flex-1 h-2 rounded-full bg-white/12 overflow-hidden">
-          <div
-            className="h-full rounded-full transition-all"
+          <div className="flex-1 h-2 rounded-full bg-white/12 overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all"
+              style={{
+                width: `${state.batteryPercent}%`,
+                background: state.batteryPercent < 20 ? '#fb7185' : '#ffffff',
+              }}
+            />
+          </div>
+          <button
+            onClick={() => setSaver((v) => !v)}
+            className="px-3 py-1.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
             style={{
-              width: `${state?.batteryPercent ?? 100}%`,
-              background: state?.batteryPercent != null && state.batteryPercent < 20 ? '#fb7185' : '#ffffff',
+              background: saver ? 'rgba(183, 243, 107, 0.22)' : 'rgba(255,255,255,0.09)',
+              color: saver ? '#d9f99d' : 'var(--ink-2)',
             }}
-          />
+          >
+            <Leaf size={12} /> Saver
+          </button>
         </div>
-        <button
-          onClick={() => setSaver((v) => !v)}
-          className="px-3 py-1.5 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-          style={{
-            background: saver ? 'rgba(183, 243, 107, 0.22)' : 'rgba(255,255,255,0.09)',
-            color: saver ? '#d9f99d' : 'var(--ink-2)',
-          }}
-        >
-          <Leaf size={12} /> Saver
-        </button>
-      </div>
+      )}
 
       {/* Bottom 5 bold rounded-square action buttons */}
       <div className="grid grid-cols-5 gap-2 mt-auto pt-1">

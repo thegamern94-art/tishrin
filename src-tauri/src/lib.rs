@@ -452,7 +452,10 @@ fn open_panel(
         "settings" => (680, 560),
         "calendar" => (390, 540),
         "alerts" => (380, 480),
-        "quick_settings" => (370, 470),
+        "quick_settings" => {
+            let (bat, _, _, _) = system::telemetry::read_battery();
+            if bat.is_some() { (370, 470) } else { (370, 392) }
+        },
         "home" => (410, 665),
         _ => (380, 420),
     };

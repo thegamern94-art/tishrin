@@ -84,8 +84,24 @@ pub fn get_media_state() -> MediaState {
         .GetTimelineProperties()
         .ok()
         .map(|tl| {
-            let pos = tl.Position().map(|d| d.Duration as f64 / 10_000_000.0).unwrap_or(0.0);
+            let mut pos = tl.Position().map(|d| d.Duration as f64 / 10_000_000.0).unwrap_or(0.0);
             let end = tl.EndTime().map(|d| d.Duration as f64 / 10_000_000.0).unwrap_or(0.0);
+            // Extrapolate live playback position using LastUpdatedTime when playing
+            if playing {
+                if let Ok(updated) = tl.LastUpdatedTime() {
+                    // WinRT DateTime UniversalTime = 100ns ticks since 1601-01-01 UTC
+                    let now_unix = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs_f64())
+                        .unwrap_or(0.0);
+                    let updated_unix = (updated.UniversalTime as f64 / 10_000_000.0) - 11_644_473_600.0;
+                    let delta = (now_unix - updated_unix).clamp(0.0, 600.0);
+                    pos += delta;
+                }
+            }
+            if end > 0.0 {
+                pos = pos.min(end);
+            }
             (pos.max(0.0), end.max(0.0))
         })
         .unwrap_or((0.0, 0.0));

@@ -696,8 +696,15 @@ export function WidgetPopover({
   }
 
   // Action widgets
-  if (widgetId === 'bin' || widgetId === 'snip' || widgetId === 'desktop' || widgetId === 'osk') {
-    const actionMap: Record<string, string> = { bin: 'recycle_bin', snip: 'snip', desktop: 'desktop', osk: 'osk' };
+  if (widgetId === 'bin' || widgetId === 'snip' || widgetId === 'desktop' || widgetId === 'osk' || widgetId === 'night' || widgetId === 'keyboard') {
+    const actionMap: Record<string, string> = {
+      bin: 'recycle_bin',
+      snip: 'snip',
+      desktop: 'desktop',
+      osk: 'osk',
+      night: 'night_light',
+      keyboard: 'display_settings',
+    };
     return (
       <div className="p-5 flex flex-col justify-between h-full">
         <div>
@@ -705,6 +712,96 @@ export function WidgetPopover({
           <p className="text-[12.5px] text-[var(--ink-2)] mt-1">{meta?.description}</p>
         </div>
         <button onClick={() => { api.closePanel(); api.runPowerAction(actionMap[widgetId]); }} className="w-full py-2.5 rounded-full font-medium text-[12.5px] cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>Run {meta?.name}</button>
+      </div>
+    );
+  }
+
+  // Toggle widgets: Keep awake, DND, Light or dark
+  if (widgetId === 'awake' || widgetId === 'dnd' || widgetId === 'theme') {
+    return (
+      <div className="p-5 flex flex-col justify-between h-full">
+        <div>
+          <h3 className="text-[16px] font-medium text-white">{meta?.name}</h3>
+          <p className="text-[12.5px] text-[var(--ink-2)] mt-1">{meta?.description}</p>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => {
+              if (widgetId === 'awake') api.setKeepAwake(true);
+              if (widgetId === 'dnd') api.setDnd(true);
+              if (widgetId === 'theme') api.setDarkMode(true);
+              api.closePanel();
+            }}
+            className="py-2.5 rounded-full font-medium text-[12.5px] cursor-pointer"
+            style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+          >
+            {widgetId === 'theme' ? 'Dark mode' : 'Turn ON'}
+          </button>
+          <button
+            onClick={() => {
+              if (widgetId === 'awake') api.setKeepAwake(false);
+              if (widgetId === 'dnd') api.setDnd(false);
+              if (widgetId === 'theme') api.setDarkMode(false);
+              api.closePanel();
+            }}
+            className="py-2.5 rounded-full bg-white/10 hover:bg-white/18 font-medium text-[12.5px] text-white cursor-pointer"
+          >
+            {widgetId === 'theme' ? 'Light mode' : 'Turn OFF'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Commands cheatsheet widget
+  if (widgetId === 'commands') {
+    return (
+      <div className="p-4 flex flex-col gap-2 h-full oriel-scroll">
+        <h3 className="text-[14px] font-medium text-white">Start Search commands</h3>
+        {[
+          ['18% of 240', 'Instant math & copy'],
+          ['timer 10 min', 'Countdown in center pill'],
+          ['focus 25', '25m focus session'],
+          ['explorer', 'Open Tishrīn Explorer'],
+          ['dark / light', 'Switch Windows theme'],
+          ['lock / sleep / snip', 'System actions'],
+        ].map(([cmd, desc]) => (
+          <div key={cmd} className="oriel-card px-3 py-2 flex items-center justify-between text-[12px]">
+            <code className="text-[var(--accent)] font-mono">{cmd}</code>
+            <span className="text-[var(--ink-2)]">{desc}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  // Seven-day strip / Next event / Timeline
+  if (widgetId === 'week' || widgetId === 'next' || widgetId === 'timeline') {
+    const now = new Date();
+    const start = new Date(now);
+    start.setDate(now.getDate() - now.getDay());
+    return (
+      <div className="p-4 flex flex-col justify-between gap-3 h-full">
+        <h3 className="text-[14px] font-medium text-white">{meta?.name}</h3>
+        <div className="grid grid-cols-7 gap-1 text-center">
+          {Array.from({ length: 7 }, (_, i) => {
+            const d = new Date(start);
+            d.setDate(start.getDate() + i);
+            const isToday = d.toDateString() === now.toDateString();
+            return (
+              <div key={i} className="flex flex-col items-center gap-1 py-2">
+                <span className="text-[10px] text-[var(--ink-3)]">{d.toLocaleDateString([], { weekday: 'short' })}</span>
+                <span
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-[12px] font-medium tabular-nums"
+                  style={{ background: isToday ? 'var(--accent)' : 'rgba(255,255,255,0.06)', color: isToday ? 'var(--accent-ink)' : 'white' }}
+                >
+                  {d.getDate()}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        <button onClick={() => api.openPanel('calendar')} className="w-full py-2 rounded-full bg-white/10 hover:bg-white/18 text-[12px] text-white cursor-pointer">Open full calendar</button>
       </div>
     );
   }

@@ -8,6 +8,7 @@ import {
   HardDrive,
   Image as ImageIcon,
   MemoryStick,
+  SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
 import type {
@@ -420,10 +421,10 @@ export function BarApp() {
             <button
               onMouseEnter={() => setInteractive(true)}
               onClick={(e) => openFromEl('quick_settings', e)}
-              className="flex items-center justify-center pl-1 pr-0.5 cursor-pointer"
+              className="flex items-center justify-center pl-1 pr-0.5 text-[var(--ink-2)] hover:text-white transition-colors cursor-pointer"
               title="Quick Controls"
             >
-              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              <SlidersHorizontal size={12.5} />
             </button>
           </div>
         )}
