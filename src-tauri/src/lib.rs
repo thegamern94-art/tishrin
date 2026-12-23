@@ -2,7 +2,6 @@ pub mod bluetooth;
 pub mod calendar;
 pub mod config;
 pub mod db;
-pub mod explorer;
 pub mod media;
 pub mod models;
 pub mod notify;
@@ -715,74 +714,6 @@ async fn test_connector(
 }
 
 #[tauri::command]
-fn open_explorer(app: AppHandle, path: Option<String>) {
-    if let Some(win) = app.get_webview_window("explorer") {
-        let _ = win.show();
-        let _ = win.set_focus();
-        if let Some(p) = path {
-            let _ = app.emit("explorer:navigate", p);
-        }
-    }
-}
-
-#[tauri::command]
-fn close_explorer(app: AppHandle) {
-    if let Some(win) = app.get_webview_window("explorer") {
-        let _ = win.hide();
-    }
-}
-
-#[tauri::command]
-fn explorer_home_info() -> explorer::service::ExplorerHomeInfo {
-    explorer::service::home_info()
-}
-
-#[tauri::command]
-fn explorer_list_dir(path: String, show_hidden: bool) -> Result<Vec<explorer::service::ExplorerEntry>, String> {
-    explorer::service::list_dir(&path, show_hidden)
-}
-
-#[tauri::command]
-fn explorer_search(root: String, query: String) -> Vec<explorer::service::ExplorerEntry> {
-    explorer::service::search_dir(&root, &query, 150)
-}
-
-#[tauri::command]
-fn explorer_preview(path: String) -> Result<explorer::service::ExplorerPreview, String> {
-    explorer::service::preview_file(&path)
-}
-
-#[tauri::command]
-fn explorer_create_folder(parent: String, name: String) -> Result<String, String> {
-    explorer::service::create_folder(&parent, &name)
-}
-
-#[tauri::command]
-fn explorer_rename(path: String, new_name: String) -> Result<String, String> {
-    explorer::service::rename_entry(&path, &new_name)
-}
-
-#[tauri::command]
-fn explorer_copy_item(src: String, dest_dir: String) -> Result<String, String> {
-    explorer::service::copy_entry(&src, &dest_dir)
-}
-
-#[tauri::command]
-fn explorer_move_item(src: String, dest_dir: String) -> Result<String, String> {
-    explorer::service::move_entry(&src, &dest_dir)
-}
-
-#[tauri::command]
-fn explorer_delete_to_trash(path: String) -> Result<(), String> {
-    explorer::service::delete_to_trash(&path)
-}
-
-#[tauri::command]
-fn explorer_open_terminal(path: String) -> Result<(), String> {
-    explorer::service::open_terminal_at(&path)
-}
-
-#[tauri::command]
 fn restore_taskbar() {
     win32::taskbar::restore_windows_taskbar();
 }
@@ -797,10 +728,10 @@ fn quit_app(app: AppHandle, state: State<'_, AppState>) {
 }
 
 fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<TelemetryService>) {
-    // 1. Telemetry loop (1.5s)
+    // 1. Telemetry loop (3s — lightweight CPU/RAM/disk/net updates)
     let app_t = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_millis(1500));
+        let mut tick = tokio::time::interval(Duration::from_secs(3));
         loop {
             tick.tick().await;
             let snap = telemetry.snapshot();
@@ -808,10 +739,10 @@ fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<Tele
         }
     });
 
-    // 2. Wallpaper change watcher (4s)
+    // 2. Wallpaper change watcher (10s)
     let app_w = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(4));
+        let mut tick = tokio::time::interval(Duration::from_secs(10));
         loop {
             tick.tick().await;
             let current = theme::palette::get_active_wallpaper_path();
@@ -831,10 +762,10 @@ fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<Tele
         }
     });
 
-    // 3. Notifications + OTP + Upcoming Meeting watcher (3s)
+    // 3. Notifications + Upcoming Meeting watcher (6s)
     let app_n = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(3));
+        let mut tick = tokio::time::interval(Duration::from_secs(6));
         loop {
             tick.tick().await;
             let fresh = tauri::async_runtime::spawn_blocking(notify::listener::poll_windows_notifications)
@@ -855,10 +786,11 @@ fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<Tele
         }
     });
 
-    // 4. SMTC Media + synced lyrics loop (2s)
+    // 4. SMTC Media + synced lyrics loop (2s, emits only when state actually changes)
     let app_m = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
+        let mut last_sig = String::new();
         loop {
             tick.tick().await;
             let lyrics_enabled = app_m
@@ -873,7 +805,19 @@ fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<Tele
                     m.lyric_line = media::lyrics::current_line(&lines, m.position_secs);
                     m.lyrics = lines;
                 }
-                let _ = app_m.emit("media:updated", &m);
+                let sig = format!(
+                    "{}|{}|{}|{}|{}|{}",
+                    m.active,
+                    m.playing,
+                    m.title,
+                    m.artist,
+                    m.lyric_line.as_deref().unwrap_or(""),
+                    if m.playing { m.position_secs as u64 / 5 } else { m.position_secs as u64 }
+                );
+                if sig != last_sig {
+                    last_sig = sig;
+                    let _ = app_m.emit("media:updated", &m);
+                }
             }
         }
     });
@@ -1036,18 +980,6 @@ pub fn run() {
             toggle_switcher,
             trigger_timer,
             test_connector,
-            open_explorer,
-            close_explorer,
-            explorer_home_info,
-            explorer_list_dir,
-            explorer_search,
-            explorer_preview,
-            explorer_create_folder,
-            explorer_rename,
-            explorer_copy_item,
-            explorer_move_item,
-            explorer_delete_to_trash,
-            explorer_open_terminal,
             restore_taskbar,
             quit_app,
         ])
@@ -1089,12 +1021,12 @@ pub fn run() {
                 }
             }
 
-            // Remove DWM border/corner artifacts on transparent floating overlays; keep native rounding on Explorer.
+            // Remove DWM border/corner artifacts on transparent floating overlays.
             #[cfg(windows)]
             {
                 use windows::Win32::Foundation::HWND;
                 use windows::Win32::Graphics::Dwm::{
-                    DwmSetWindowAttribute, DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWA_BORDER_COLOR,
+                    DwmSetWindowAttribute, DWMWCP_DONOTROUND, DWMWA_BORDER_COLOR,
                     DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE,
                 };
                 for label in ["bar", "panel", "switcher"] {
@@ -1117,19 +1049,6 @@ pub fn run() {
                                     std::mem::size_of_val(&border_none) as u32,
                                 );
                             }
-                        }
-                    }
-                }
-                if let Some(w) = handle.get_webview_window("explorer") {
-                    if let Ok(hwnd) = w.hwnd() {
-                        unsafe {
-                            let pref = DWMWCP_ROUND.0;
-                            let _ = DwmSetWindowAttribute(
-                                HWND(hwnd.0 as *mut _),
-                                DWMWA_WINDOW_CORNER_PREFERENCE,
-                                &pref as *const _ as *const _,
-                                std::mem::size_of_val(&pref) as u32,
-                            );
                         }
                     }
                 }

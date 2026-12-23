@@ -11,7 +11,6 @@ import {
   Coffee,
   Coins,
   Cpu,
-  FolderOpen,
   Gauge,
   Github,
   Globe,
@@ -104,7 +103,7 @@ export function BarApp() {
     api.listTaskbarPinned().then(setTaskbarPinned).catch(() => {});
     const aiInterval = window.setInterval(() => {
       api.getAiUsage().then(setAiUsage).catch(() => {});
-    }, 3 * 60 * 1000);
+    }, 5 * 60 * 1000);
 
     const unsubs: Array<() => void> = [];
     safeListen<AppConfig>('config:updated', setConfig).then((u) => unsubs.push(u));
@@ -188,7 +187,7 @@ export function BarApp() {
       }).catch(() => {});
     };
     load();
-    const id = window.setInterval(load, 2500);
+    const id = window.setInterval(load, 5000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -197,22 +196,25 @@ export function BarApp() {
     safeEmit('timer:state', timer).catch(() => {});
   }, [timer]);
 
-  // Clock + Timer countdown
+  // Clock ticks every 15s at idle, and every 1s only while a timer is actively running
+  const timerRunning = Boolean(timer?.running);
   useEffect(() => {
     const id = window.setInterval(() => {
       setNow(new Date());
-      setTimer((prev) => {
-        if (!prev || !prev.running) return prev;
-        if (prev.remainingSecs <= 1) {
-          setMascotMood('happy');
-          window.setTimeout(() => setMascotMood('idle'), 1500);
-          return null;
-        }
-        return { ...prev, remainingSecs: prev.remainingSecs - 1 };
-      });
-    }, 1000);
+      if (timerRunning) {
+        setTimer((prev) => {
+          if (!prev || !prev.running) return prev;
+          if (prev.remainingSecs <= 1) {
+            setMascotMood('happy');
+            window.setTimeout(() => setMascotMood('idle'), 1500);
+            return null;
+          }
+          return { ...prev, remainingSecs: prev.remainingSecs - 1 };
+        });
+      }
+    }, timerRunning ? 1000 : 15_000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [timerRunning]);
 
   // Nighttime sleepy mascot cue when idle
   const hour = now.getHours();
@@ -561,18 +563,6 @@ export function BarApp() {
             title="Show desktop"
           >
             <Minimize2 size={14} />
-          </button>
-        );
-      case 'explorer':
-        return (
-          <button
-            key={rawId}
-            onMouseEnter={() => setInteractive(true)}
-            onClick={() => api.openExplorer()}
-            className={iconPillCls}
-            title="Tishrīn Explorer"
-          >
-            <FolderOpen size={14} />
           </button>
         );
       case 'bin':

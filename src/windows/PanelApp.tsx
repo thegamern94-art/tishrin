@@ -78,7 +78,6 @@ export function PanelApp() {
         scaleY: 0.14,
         y: -18,
         borderRadius: 999,
-        filter: 'blur(8px)',
       }}
       animate={
         closing
@@ -88,7 +87,6 @@ export function PanelApp() {
               scaleY: 0.12,
               y: -16,
               borderRadius: 999,
-              filter: 'blur(7px)',
             }
           : {
               opacity: 1,
@@ -96,7 +94,6 @@ export function PanelApp() {
               scaleY: 1,
               y: 0,
               borderRadius: 24,
-              filter: 'blur(0px)',
             }
       }
       transition={
@@ -108,7 +105,6 @@ export function PanelApp() {
               damping: 27,
               mass: 0.85,
               opacity: { duration: 0.16, ease: 'easeOut' },
-              filter: { duration: 0.22, ease: 'easeOut' },
             }
       }
       style={{ transformOrigin: 'top center' }}

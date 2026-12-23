@@ -62,8 +62,6 @@ body,
     radial-gradient(90% 160% at 15% 50%, var(--glow), transparent 62%),
     radial-gradient(90% 160% at 88% 50%, var(--glow-2), transparent 62%),
     var(--bg-pill);
-  backdrop-filter: blur(30px) saturate(165%);
-  -webkit-backdrop-filter: blur(30px) saturate(165%);
   border: 1px solid var(--edge);
   box-shadow:
     0 8px 28px rgba(0, 0, 0, 0.52),
@@ -89,8 +87,6 @@ body,
     radial-gradient(110% 58% at 92% 72%, var(--glow-2), transparent 60%),
     radial-gradient(90% 42% at 50% 0%, rgba(255, 255, 255, 0.05), transparent 65%),
     var(--bg-panel);
-  backdrop-filter: blur(42px) saturate(175%);
-  -webkit-backdrop-filter: blur(42px) saturate(175%);
   border: 1px solid var(--edge);
   box-shadow:
     0 28px 80px rgba(0, 0, 0, 0.68),

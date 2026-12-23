@@ -4,7 +4,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  FolderOpen,
   Loader2,
   Power,
   RotateCcw,
@@ -160,23 +159,6 @@ export function SettingsPanel({
                 ))}
               </div>
             </div>
-
-            <button
-              onClick={() => {
-                api.openExplorer();
-                api.closePanel();
-              }}
-              className="oriel-card oriel-card-interactive px-3.5 py-2.5 flex items-center justify-between cursor-pointer"
-            >
-              <div className="flex items-center gap-2.5 text-left">
-                <FolderOpen size={16} className="text-[var(--accent)]" />
-                <div>
-                  <div className="text-[12.5px] font-medium text-white">Open Tishrīn Explorer</div>
-                  <div className="text-[11px] text-[var(--ink-3)]">Multi-tab liquid-glass file manager (WinRust-inspired)</div>
-                </div>
-              </div>
-              <span className="text-[11.5px] text-white">Open →</span>
-            </button>
 
             <ToggleRow
               title="Hide Windows 11 taskbar"
@@ -398,7 +380,6 @@ export function SettingsPanel({
                   'desktop',
                   'bin',
                   'snip',
-                  'explorer',
                   'osk',
                   'awake',
                   'dnd',
@@ -430,9 +411,6 @@ export function SettingsPanel({
                     api.openPanel('search');
                   } else if (w.id === 'apps') {
                     api.openPanel('all_apps');
-                  } else if (w.id === 'explorer') {
-                    api.openExplorer();
-                    api.closePanel();
                   } else if (w.id === 'notices' || w.id === 'tray') {
                     api.openPanel('alerts');
                   } else if (w.id === 'toggles' || w.id === 'brightness') {

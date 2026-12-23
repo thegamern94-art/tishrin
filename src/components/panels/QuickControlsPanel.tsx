@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Coffee,
-  FolderOpen,
   Headphones,
   Leaf,
   Lock,
@@ -33,7 +32,6 @@ export const QC_ACTION_DEFS: Array<{ id: string; label: string }> = [
   { id: 'lock', label: 'Lock' },
   { id: 'awake', label: 'Awake' },
   { id: 'dnd', label: 'DND' },
-  { id: 'explorer', label: 'Files' },
   { id: 'sleep', label: 'Sleep' },
 ];
 
@@ -311,19 +309,6 @@ export function QuickControlsPanel({
             }}
           >
             <BellOff size={16} />
-          </ActionTile>
-        );
-      case 'explorer':
-        return (
-          <ActionTile
-            key={id}
-            label="Files"
-            onClick={() => {
-              api.openExplorer();
-              api.closePanel();
-            }}
-          >
-            <FolderOpen size={16} />
           </ActionTile>
         );
       case 'sleep':

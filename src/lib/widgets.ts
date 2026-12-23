@@ -187,8 +187,7 @@ const RAW_ORIEL: Array<[string, string, WidgetCategory, string, boolean?]> = [
   ['weather-glance', 'Weather at a glance', 'Weather', 'Minimal condition summary card'],
   ['weather-hours', 'Hourly weather', 'Weather', 'Next 8 hours forecast'],
 
-  // Apps and files (8)
-  ['explorer', 'Files Explorer', 'Apps & files', 'Open Tishrīn multi-tab file explorer', true],
+  // Apps and files (7)
   ['disk', 'Storage', 'Apps & files', 'Disk usage bar across drives', true],
   ['bin', 'Recycle Bin', 'Apps & files', 'Open Windows Recycle Bin', true],
   ['snip', 'Screenshot', 'Apps & files', 'Launch Snipping Tool', true],
