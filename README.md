@@ -39,6 +39,19 @@
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="./docs/screenshots/bar.png" alt="Floating pill taskbar with Dynamic Pill, dock and live widgets" width="900" />
+</p>
+
+<p align="center">
+  <img src="./docs/screenshots/widget-memory.png" alt="Memory widget" width="300" />
+  <img src="./docs/screenshots/widget-processor.png" alt="Processor widget" width="300" />
+</p>
+
+---
+
 ## Roadmap
 
 - **v1.0 (Current):** Complete open-source shell replacement for Windows 11.
