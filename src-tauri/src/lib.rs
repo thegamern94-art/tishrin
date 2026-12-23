@@ -508,9 +508,36 @@ fn open_panel(
 
 #[tauri::command]
 fn close_panel(app: AppHandle) {
+    // Emit panel:closing so the UI plays its reverse melt-back animation before hiding.
+    let _ = app.emit("panel:closing", ());
+}
+
+#[tauri::command]
+fn hide_panel_now(app: AppHandle) {
     if let Some(win) = app.get_webview_window("panel") {
         let _ = win.hide();
     }
+}
+
+#[tauri::command]
+fn snap_window(zone: String) -> Result<(), String> {
+    win32::windows::snap_last_window(&zone)
+}
+
+#[tauri::command]
+async fn fetch_connector_data(
+    state: State<'_, AppState>,
+    provider: String,
+) -> Result<widgets::connectors::ConnectorData, String> {
+    let key = state
+        .config
+        .lock()
+        .unwrap()
+        .api_keys
+        .get(&provider)
+        .cloned()
+        .unwrap_or_default();
+    Ok(widgets::connectors::fetch_connector_data(&provider, &key).await)
 }
 
 #[tauri::command]
@@ -862,6 +889,9 @@ pub fn run() {
             get_crypto_quotes,
             open_panel,
             close_panel,
+            hide_panel_now,
+            snap_window,
+            fetch_connector_data,
             set_bar_click_through,
             toggle_switcher,
             trigger_timer,
@@ -912,6 +942,29 @@ pub fn run() {
                             win32::taskbar::reclaim_work_area(&pos_clone, bar_height_px());
                         }
                     });
+                }
+            }
+
+            // Apply Windows 11 native rounded corners cleanly on overlay windows
+            #[cfg(windows)]
+            for label in ["panel", "switcher", "explorer"] {
+                if let Some(w) = handle.get_webview_window(label) {
+                    if let Ok(hwnd) = w.hwnd() {
+                        unsafe {
+                            use windows::Win32::Foundation::HWND;
+                            use windows::Win32::Graphics::Dwm::{
+                                DwmSetWindowAttribute, DWMWCP_ROUND,
+                                DWMWA_WINDOW_CORNER_PREFERENCE,
+                            };
+                            let pref = DWMWCP_ROUND.0;
+                            let _ = DwmSetWindowAttribute(
+                                HWND(hwnd.0 as *mut _),
+                                DWMWA_WINDOW_CORNER_PREFERENCE,
+                                &pref as *const _ as *const _,
+                                std::mem::size_of_val(&pref) as u32,
+                            );
+                        }
+                    }
                 }
             }
 

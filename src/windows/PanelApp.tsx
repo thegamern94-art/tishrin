@@ -14,7 +14,18 @@ import { SettingsPanel } from '../components/panels/SettingsPanel';
 export function PanelApp() {
   const [active, setActive] = useState<PanelOpenPayload>({ panel: 'home' });
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const [closing, setClosing] = useState(false);
   const openedAtRef = useRef<number>(Date.now());
+  const closeTimerRef = useRef<number | null>(null);
+
+  const startMeltClose = () => {
+    setClosing(true);
+    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(() => {
+      api.hidePanelNow().catch(() => {});
+      setClosing(false);
+    }, 185);
+  };
 
   useEffect(() => {
     api.getConfig().then(setConfig).catch(() => {});
@@ -24,25 +35,31 @@ export function PanelApp() {
     safeListen<AppConfig>('config:updated', setConfig).then((u) => unsubs.push(u));
     safeListen<ThemePalette>('theme:updated', applyThemePalette).then((u) => unsubs.push(u));
     safeListen<PanelOpenPayload>('panel:open', (payload) => {
+      if (closeTimerRef.current) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setClosing(false);
       openedAtRef.current = Date.now();
       setActive(payload);
     }).then((u) => unsubs.push(u));
+    safeListen<void>('panel:closing', startMeltClose).then((u) => unsubs.push(u));
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') api.closePanel();
+      if (e.key === 'Escape') startMeltClose();
     };
     const onBlur = () => {
-      // Grace guard prevents transient blur during Win-key / Start-button focus handoff
       if (Date.now() - openedAtRef.current < 320) return;
       window.setTimeout(() => {
-        if (!document.hasFocus()) api.closePanel();
-      }, 120);
+        if (!document.hasFocus()) startMeltClose();
+      }, 100);
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('blur', onBlur);
 
     return () => {
       unsubs.forEach((u) => u());
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('blur', onBlur);
     };
@@ -63,22 +80,37 @@ export function PanelApp() {
         borderRadius: 999,
         filter: 'blur(8px)',
       }}
-      animate={{
-        opacity: 1,
-        scaleX: 1,
-        scaleY: 1,
-        y: 0,
-        borderRadius: 24,
-        filter: 'blur(0px)',
-      }}
-      transition={{
-        type: 'spring',
-        stiffness: 360,
-        damping: 27,
-        mass: 0.85,
-        opacity: { duration: 0.16, ease: 'easeOut' },
-        filter: { duration: 0.22, ease: 'easeOut' },
-      }}
+      animate={
+        closing
+          ? {
+              opacity: 0,
+              scaleX: 0.42,
+              scaleY: 0.12,
+              y: -16,
+              borderRadius: 999,
+              filter: 'blur(7px)',
+            }
+          : {
+              opacity: 1,
+              scaleX: 1,
+              scaleY: 1,
+              y: 0,
+              borderRadius: 24,
+              filter: 'blur(0px)',
+            }
+      }
+      transition={
+        closing
+          ? { duration: 0.17, ease: [0.4, 0, 1, 1] }
+          : {
+              type: 'spring',
+              stiffness: 360,
+              damping: 27,
+              mass: 0.85,
+              opacity: { duration: 0.16, ease: 'easeOut' },
+              filter: { duration: 0.22, ease: 'easeOut' },
+            }
+      }
       style={{ transformOrigin: 'top center' }}
       className="oriel-panel w-full h-full overflow-hidden flex flex-col"
     >

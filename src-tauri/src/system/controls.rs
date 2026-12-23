@@ -250,12 +250,26 @@ pub fn set_dnd(enabled: bool) {
 }
 
 pub fn get_local_ip() -> String {
-    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("1.1.1.1:80").is_ok() {
-            if let Ok(addr) = sock.local_addr() {
-                return addr.ip().to_string();
+    for target in ["1.1.1.1:53", "8.8.8.8:53", "208.67.222.222:53"] {
+        if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect(target).is_ok() {
+                if let Ok(addr) = sock.local_addr() {
+                    let ip = addr.ip().to_string();
+                    if !ip.starts_with("127.") && ip != "0.0.0.0" {
+                        return ip;
+                    }
+                }
             }
         }
+    }
+    // Fallback: check TCP reachability for systems behind strict UDP firewalls/VPNs
+    if std::net::TcpStream::connect_timeout(
+        &"1.1.1.1:443".parse().unwrap(),
+        std::time::Duration::from_millis(600),
+    )
+    .is_ok()
+    {
+        return "Connected".into();
     }
     "Offline".into()
 }

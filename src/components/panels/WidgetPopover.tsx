@@ -83,9 +83,22 @@ export function WidgetPopover({
   const [unitMode, setUnitMode] = useState<'km-mi' | 'kg-lb' | 'c-f'>('km-mi');
   const [currVal, setCurrVal] = useState('100');
   const [currPair, setCurrPair] = useState<'USD-EUR' | 'EUR-USD' | 'USD-GBP'>('USD-EUR');
+  const [connData, setConnData] = useState<{
+    ok: boolean;
+    headline: string;
+    subtitle: string;
+    metrics: Array<{ label: string; value: string }>;
+    items: string[];
+  } | null>(null);
   const [apiUrl, setApiUrl] = useState('https://api.github.com/zen');
   const [apiOut, setApiOut] = useState('');
   const [apiMs, setApiMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (meta?.apiKeyName && ['stripe', 'polar', 'lemonsqueezy', 'deepseek', 'linear', 'resend', 'dub'].includes(meta.apiKeyName)) {
+      api.fetchConnectorData(meta.apiKeyName).then(setConnData).catch(() => {});
+    }
+  }, [widgetId, meta?.apiKeyName]);
 
   useEffect(() => {
     if (['cpu', 'cpu-top', 'memory', 'ram-top', 'disk', 'net', 'uptime', 'battery', 'battery-ring', 'battery-core', 'battery-dots', 'battery-gauge', 'gpu'].includes(widgetId)) {
@@ -698,19 +711,55 @@ export function WidgetPopover({
 
   // Connected API / Dashboard widgets across Finance, AI, Analytics, Social, Developer
   return (
-    <div className="p-5 flex flex-col justify-between h-full">
-      <div>
-        <span className="text-[10.5px] text-[var(--ink-3)] uppercase tracking-wider">{meta?.category || 'Widget'}</span>
-        <h3 className="text-[18px] font-medium text-white mt-1">{meta?.name || widgetId}</h3>
-        <p className="text-[12.5px] text-[var(--ink-2)] mt-2 leading-relaxed">{meta?.description}</p>
-        {meta?.apiKeyName && (
-          <p className="text-[11px] text-[var(--ink-3)] mt-3">
-            Connect a read-only <code className="text-white/80">{meta.apiKeyName}</code> API key in Settings or open the live dashboard below.
-          </p>
+    <div className="p-5 flex flex-col justify-between gap-3 h-full oriel-scroll">
+      <div className="flex flex-col gap-2">
+        <div>
+          <span className="text-[10.5px] text-[var(--ink-3)] uppercase tracking-wider">{meta?.category || 'Widget'}</span>
+          <h3 className="text-[18px] font-medium text-white mt-0.5">{meta?.name || widgetId}</h3>
+        </div>
+
+        {connData ? (
+          <>
+            <div className="oriel-card p-3.5 flex flex-col gap-1">
+              <div className={`text-[24px] font-medium tabular-nums ${connData.ok ? 'text-white' : 'text-[var(--ink-2)]'}`}>
+                {connData.headline}
+              </div>
+              <div className="text-[11.5px] text-[var(--ink-3)]">{connData.subtitle}</div>
+            </div>
+            {connData.metrics.length > 0 && (
+              <div className="grid grid-cols-2 gap-2">
+                {connData.metrics.map((m, i) => (
+                  <div key={i} className="oriel-card p-2.5">
+                    <div className="text-[10px] text-[var(--ink-3)]">{m.label}</div>
+                    <div className="text-[13px] font-medium text-white tabular-nums mt-0.5">{m.value}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {connData.items.length > 0 && (
+              <div className="flex flex-col gap-1">
+                {connData.items.map((line, i) => (
+                  <div key={i} className="oriel-card px-3 py-2 text-[11.5px] text-white truncate">{line}</div>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="text-[12.5px] text-[var(--ink-2)] leading-relaxed">{meta?.description}</p>
+        )}
+
+        {!connData?.ok && meta?.apiKeyName && (
+          <button
+            onClick={() => api.openPanel('settings')}
+            className="text-left text-[11.5px] text-[var(--accent)] hover:underline cursor-pointer"
+          >
+            Set up read-only {meta.apiKeyName} key in Settings → Connectors
+          </button>
         )}
       </div>
+
       {meta?.dashboardUrl && (
-        <button onClick={() => api.launchTarget(meta.dashboardUrl!)} className="w-full py-2.5 rounded-full font-medium text-[12.5px] flex items-center justify-center gap-2 cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>
+        <button onClick={() => api.launchTarget(meta.dashboardUrl!)} className="w-full py-2.5 rounded-full font-medium text-[12.5px] flex items-center justify-center gap-2 cursor-pointer shrink-0" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>
           Open {meta.name} dashboard <ExternalLink size={13} />
         </button>
       )}

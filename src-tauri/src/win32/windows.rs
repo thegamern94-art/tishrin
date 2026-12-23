@@ -283,3 +283,58 @@ pub fn close_window(hwnd_raw: u64) -> Result<(), String> {
         Ok(())
     }
 }
+
+/// Snaps the most recently active non-Tishrin window to a layout zone inside the current WorkArea.
+pub fn snap_last_window(zone: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SystemParametersInfoW, HWND_TOP, SPI_GETWORKAREA, SW_MAXIMIZE,
+            SW_RESTORE, SWP_SHOWWINDOW,
+        };
+        let wins = list_windows(false);
+        let target_info = wins
+            .into_iter()
+            .find(|w| !w.title.to_lowercase().starts_with("tishrin"))
+            .ok_or_else(|| "No window to snap".to_string())?;
+        let hwnd = HWND(target_info.hwnd as *mut _);
+
+        let mut wa = RECT::default();
+        let _ = SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut wa as *mut _ as *mut _),
+            windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        let wx = wa.left;
+        let wy = wa.top;
+        let ww = (wa.right - wa.left).max(640);
+        let wh = (wa.bottom - wa.top).max(480);
+
+        if zone == "maximize" {
+            let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+            let _ = SetForegroundWindow(hwnd);
+            return Ok(());
+        }
+
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+        let (x, y, w, h) = match zone {
+            "left" => (wx, wy, ww / 2, wh),
+            "right" => (wx + ww / 2, wy, ww / 2, wh),
+            "top" => (wx, wy, ww, wh / 2),
+            "bottom" => (wx, wy + wh / 2, ww, wh / 2),
+            "left-third" => (wx, wy, ww / 3, wh),
+            "right-twothirds" => (wx + ww / 3, wy, (ww * 2) / 3, wh),
+            "center" => (wx + ww / 8, wy + wh / 12, (ww * 3) / 4, (wh * 5) / 6),
+            _ => return Err(format!("Unknown layout zone: {zone}")),
+        };
+        let _ = SetWindowPos(hwnd, HWND_TOP, x, y, w, h, SWP_SHOWWINDOW);
+        let _ = SetForegroundWindow(hwnd);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = zone;
+        Ok(())
+    }
+}

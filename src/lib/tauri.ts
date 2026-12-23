@@ -97,6 +97,16 @@ export const api = {
   openPanel: (panel: string, widgetId?: string, anchorX?: number, anchorWidth?: number) =>
     safeInvoke<void>('open_panel', { panel, widgetId, anchorX, anchorWidth }),
   closePanel: () => safeInvoke<void>('close_panel'),
+  hidePanelNow: () => safeInvoke<void>('hide_panel_now'),
+  snapWindow: (zone: string) => safeInvoke<void>('snap_window', { zone }),
+  fetchConnectorData: (provider: string) =>
+    safeInvoke<{
+      ok: boolean;
+      headline: string;
+      subtitle: string;
+      metrics: Array<{ label: string; value: string }>;
+      items: string[];
+    }>('fetch_connector_data', { provider }),
   setBarClickThrough: (ignore: boolean) => safeInvoke<void>('set_bar_click_through', { ignore }),
   toggleSwitcher: (show: boolean) => safeInvoke<void>('toggle_switcher', { show }),
   triggerTimer: (seconds: number, label?: string) => safeInvoke<void>('trigger_timer', { seconds, label }),
