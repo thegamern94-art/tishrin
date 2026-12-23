@@ -79,7 +79,7 @@ export function PanelApp() {
         <SearchPanel config={config} initialAllApps={active.panel === 'all_apps'} onNavigate={navigate} />
       )}
       {active.panel === 'calendar' && <CalendarPanel config={config} onNavigate={navigate} />}
-      {active.panel === 'quick_settings' && <QuickControlsPanel />}
+      {active.panel === 'quick_settings' && <QuickControlsPanel config={config} onNavigate={navigate} />}
       {active.panel === 'wallpaper' && <WallpaperPanel />}
       {active.panel === 'settings' && (
         <SettingsPanel config={config} onConfigSaved={setConfig} />

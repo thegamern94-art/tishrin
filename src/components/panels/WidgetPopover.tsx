@@ -1,10 +1,15 @@
 import { useEffect, useState } from 'react';
 import {
+  Activity,
   Check,
   Copy,
   ExternalLink,
+  Moon,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import type {
@@ -12,12 +17,14 @@ import type {
   GithubSummary,
   HeadlineItem,
   MarketQuote,
+  NoteItem,
   TelemetrySnapshot,
   TodoItem,
   WeatherData,
 } from '../../types/ipc';
 import { api } from '../../lib/tauri';
 import { DAILY_QUOTES, WIDGET_CATALOG } from '../../lib/widgets';
+import { formatBytes, formatClock } from '../../lib/pillQueue';
 import { Sparkline } from '../Sparkline';
 
 const RSS_SOURCES = [
@@ -28,6 +35,22 @@ const RSS_SOURCES = [
   { id: 'ars', label: 'Ars' },
   { id: 'nasa', label: 'NASA' },
 ];
+
+function getMoonPhase(date = new Date()): { name: string; illum: number } {
+  const synodic = 29.53058867;
+  const knownNew = new Date('2024-01-11T11:57:00Z').getTime();
+  const days = ((date.getTime() - knownNew) / 86400000) % synodic;
+  const phase = (days + synodic) % synodic;
+  const illum = Math.round(((1 - Math.cos((2 * Math.PI * phase) / synodic)) / 2) * 100);
+  if (phase < 1.8) return { name: 'New Moon', illum };
+  if (phase < 7.4) return { name: 'Waxing Crescent', illum };
+  if (phase < 9.2) return { name: 'First Quarter', illum };
+  if (phase < 14.8) return { name: 'Waxing Gibbous', illum };
+  if (phase < 16.6) return { name: 'Full Moon', illum };
+  if (phase < 22.1) return { name: 'Waning Gibbous', illum };
+  if (phase < 24.0) return { name: 'Last Quarter', illum };
+  return { name: 'Waning Crescent', illum };
+}
 
 export function WidgetPopover({
   widgetId,
@@ -41,45 +64,80 @@ export function WidgetPopover({
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [todoInput, setTodoInput] = useState('');
+  const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [noteDraft, setNoteDraft] = useState('');
   const [headlines, setHeadlines] = useState<HeadlineItem[]>([]);
   const [rssSource, setRssSource] = useState('hn');
   const [github, setGithub] = useState<GithubSummary | null>(null);
   const [crypto, setCrypto] = useState<MarketQuote[]>([]);
   const [quoteIdx, setQuoteIdx] = useState(() => new Date().getDate() % DAILY_QUOTES.length);
-  const [copiedQuote, setCopiedQuote] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  // Interactive widget states
+  const [swRunning, setSwRunning] = useState(false);
+  const [swMs, setSwMs] = useState(0);
+  const [swLaps, setSwLaps] = useState<number[]>([]);
+  const [cdMins, setCdMins] = useState(10);
+  const [pickedHex, setPickedHex] = useState('#c9623c');
+  const [unitVal, setUnitVal] = useState('10');
+  const [unitMode, setUnitMode] = useState<'km-mi' | 'kg-lb' | 'c-f'>('km-mi');
+  const [currVal, setCurrVal] = useState('100');
+  const [currPair, setCurrPair] = useState<'USD-EUR' | 'EUR-USD' | 'USD-GBP'>('USD-EUR');
+  const [apiUrl, setApiUrl] = useState('https://api.github.com/zen');
+  const [apiOut, setApiOut] = useState('');
+  const [apiMs, setApiMs] = useState<number | null>(null);
 
   useEffect(() => {
-    if (widgetId === 'cpu' || widgetId === 'memory' || widgetId === 'storage' || widgetId === 'network' || widgetId === 'top_cpu' || widgetId === 'top_memory') {
+    if (['cpu', 'cpu-top', 'memory', 'ram-top', 'disk', 'net', 'uptime', 'battery', 'battery-ring', 'battery-core', 'battery-dots', 'battery-gauge', 'gpu'].includes(widgetId)) {
       api.getTelemetry().then(setTelemetry).catch(() => {});
     }
-    if (widgetId === 'weather' || widgetId === 'hourly_weather' || widgetId === 'forecast' || widgetId === 'sun' || widgetId === 'aqi') {
+    if (['weather', 'weather-hours', 'weather-days', 'weather-details', 'weather-glance', 'sun', 'air', 'temp'].includes(widgetId)) {
       api.getWeather(config?.weatherCity || 'London').then(setWeather).catch(() => {});
     }
-    if (widgetId === 'todos') {
+    if (widgetId === 'todos' || widgetId === 'todo') {
       api.listTodos().then(setTodos).catch(() => {});
+    }
+    if (widgetId === 'notes') {
+      api.listNotes().then((list) => {
+        setNotes(list);
+        if (list[0]) setNoteDraft(list[0].text);
+      }).catch(() => {});
     }
     if (widgetId === 'headlines') {
       api.getHeadlines(rssSource, config?.customRssUrl || '').then(setHeadlines).catch(() => {});
     }
-    if (widgetId === 'github') {
+    if (widgetId.startsWith('github')) {
       api.getGithubSummary().then(setGithub).catch(() => {});
     }
-    if (widgetId === 'crypto') {
+    if (widgetId === 'coins') {
       api.getCryptoQuotes().then(setCrypto).catch(() => {});
     }
   }, [widgetId, rssSource, config?.weatherCity]);
 
+  useEffect(() => {
+    if (!swRunning) return;
+    const t = window.setInterval(() => setSwMs((v) => v + 100), 100);
+    return () => window.clearInterval(t);
+  }, [swRunning]);
+
+  const copyStr = async (s: string) => {
+    await api.copyText(s).catch(() => navigator.clipboard?.writeText(s));
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1100);
+  };
+
   const tempUnit = config?.temperatureUnit ?? 'C';
 
-  if (widgetId === 'cpu' || widgetId === 'top_cpu') {
+  // --- SYSTEM: CPU ---
+  if (widgetId === 'cpu' || widgetId === 'cpu-top' || widgetId === 'gpu') {
     return (
       <div className="p-4 flex flex-col gap-3 h-full oriel-scroll">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-[14px] font-medium text-white">Processor</h3>
-            <p className="text-[11px] text-[var(--ink-3)]">Live utilization & top apps</p>
+            <h3 className="text-[14px] font-medium text-white">{meta?.name}</h3>
+            <p className="text-[11px] text-[var(--ink-3)]">Live utilization &amp; top processes</p>
           </div>
-          <span className="text-[22px] font-medium text-white tabular-nums">
+          <span className="text-[24px] font-medium text-white tabular-nums">
             {Math.round(telemetry?.cpuPercent ?? 0)}%
           </span>
         </div>
@@ -87,7 +145,6 @@ export function WidgetPopover({
           <Sparkline data={telemetry?.cpuHistory ?? []} width={320} height={64} />
         </div>
         <div className="flex flex-col gap-1.5">
-          <span className="text-[11px] text-[var(--ink-3)]">Top CPU apps</span>
           {(telemetry?.topCpuApps ?? []).map((p, i) => (
             <div key={i} className="oriel-card px-3 py-2 flex items-center justify-between text-[12px]">
               <span className="text-white truncate">{p.name}</span>
@@ -99,28 +156,25 @@ export function WidgetPopover({
     );
   }
 
-  if (widgetId === 'memory' || widgetId === 'top_memory') {
+  // --- SYSTEM: Memory ---
+  if (widgetId === 'memory' || widgetId === 'ram-top') {
     return (
       <div className="p-4 flex flex-col gap-3 h-full oriel-scroll">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-[14px] font-medium text-white">Memory</h3>
+            <h3 className="text-[14px] font-medium text-white">{meta?.name}</h3>
             <p className="text-[11px] text-[var(--ink-3)]">
-              {(telemetry?.memoryUsedGb ?? 0).toFixed(1)} GB of {(telemetry?.memoryTotalGb ?? 0).toFixed(1)} GB used
+              {(telemetry?.memoryUsedGb ?? 0).toFixed(1)} / {(telemetry?.memoryTotalGb ?? 0).toFixed(1)} GB
             </p>
           </div>
-          <span className="text-[22px] font-medium text-white tabular-nums">
+          <span className="text-[24px] font-medium text-white tabular-nums">
             {Math.round(telemetry?.memoryPercent ?? 0)}%
           </span>
         </div>
-        <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
-          <div
-            className="h-full rounded-full transition-all"
-            style={{ width: `${telemetry?.memoryPercent ?? 0}%`, background: 'var(--accent)' }}
-          />
+        <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
+          <div className="h-full rounded-full" style={{ width: `${telemetry?.memoryPercent ?? 0}%`, background: 'var(--accent)' }} />
         </div>
         <div className="flex flex-col gap-1.5">
-          <span className="text-[11px] text-[var(--ink-3)]">Top memory apps</span>
           {(telemetry?.topMemoryApps ?? []).map((p, i) => (
             <div key={i} className="oriel-card px-3 py-2 flex items-center justify-between text-[12px]">
               <span className="text-white truncate">{p.name}</span>
@@ -132,18 +186,83 @@ export function WidgetPopover({
     );
   }
 
-  if (widgetId === 'storage') {
+  // --- SYSTEM: Battery (4 distinct visual styles from Oriel!) ---
+  if (['battery', 'battery-ring', 'battery-core', 'battery-dots', 'battery-gauge'].includes(widgetId)) {
+    const pct = telemetry?.batteryPercent ?? 100;
+    return (
+      <div className="p-5 flex flex-col items-center justify-between h-full text-center">
+        <h3 className="text-[14px] font-medium text-white w-full text-left">{meta?.name}</h3>
+        {widgetId === 'battery-ring' && (
+          <div className="relative w-32 h-32 flex items-center justify-center">
+            <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
+              <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,0.1)" strokeWidth="10" />
+              <circle cx="60" cy="60" r="50" fill="none" stroke="var(--accent)" strokeWidth="10" pathLength="100" strokeDasharray={`${pct} 100`} strokeLinecap="round" />
+            </svg>
+            <span className="absolute text-[26px] font-medium text-white tabular-nums">{pct}%</span>
+          </div>
+        )}
+        {widgetId === 'battery-dots' && (
+          <div className="flex items-center gap-2 my-6">
+            {Array.from({ length: 10 }, (_, i) => (
+              <span
+                key={i}
+                className="w-4 h-10 rounded-full transition-colors"
+                style={{ background: i < Math.round(pct / 10) ? 'var(--accent)' : 'rgba(255,255,255,0.12)' }}
+              />
+            ))}
+          </div>
+        )}
+        {widgetId === 'battery-gauge' && (
+          <div className="relative w-40 h-24 flex items-end justify-center">
+            <svg viewBox="0 0 120 70" className="w-full h-full">
+              <path d="M 10 60 A 50 50 0 0 1 110 60" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="10" strokeLinecap="round" />
+              <path d="M 10 60 A 50 50 0 0 1 110 60" fill="none" stroke="var(--accent)" strokeWidth="10" pathLength="100" strokeDasharray={`${pct} 100`} strokeLinecap="round" />
+            </svg>
+            <span className="absolute bottom-1 text-[22px] font-medium text-white tabular-nums">{pct}%</span>
+          </div>
+        )}
+        {(widgetId === 'battery' || widgetId === 'battery-core') && (
+          <div className="flex flex-col items-center gap-3 my-4 w-full">
+            <div className="text-[42px] font-medium text-white tabular-nums leading-none">{pct}%</div>
+            <div className="w-full h-3 rounded-full bg-white/12 overflow-hidden">
+              <div className="h-full rounded-full" style={{ width: `${pct}%`, background: 'var(--accent)' }} />
+            </div>
+          </div>
+        )}
+        <p className="text-[12px] text-[var(--ink-2)]">
+          {telemetry?.batteryCharging ? 'Plugged in & charging' : 'Running on battery'}
+        </p>
+      </div>
+    );
+  }
+
+  // --- SYSTEM: Network / Storage / Uptime / Progress ---
+  if (widgetId === 'net' || widgetId === 'ping' || widgetId === 'ip') {
+    return (
+      <div className="p-4 flex flex-col gap-3 h-full">
+        <h3 className="text-[14px] font-medium text-white">{meta?.name}</h3>
+        <div className="grid grid-cols-2 gap-2">
+          <div className="oriel-card p-3">
+            <div className="text-[10.5px] text-[var(--ink-3)]">Download</div>
+            <div className="text-[16px] font-medium text-white tabular-nums mt-1">{telemetry?.netRxKbps.toFixed(1) ?? '0.0'} KB/s</div>
+          </div>
+          <div className="oriel-card p-3">
+            <div className="text-[10.5px] text-[var(--ink-3)]">Upload</div>
+            <div className="text-[16px] font-medium text-white tabular-nums mt-1">{telemetry?.netTxKbps.toFixed(1) ?? '0.0'} KB/s</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (widgetId === 'disk') {
     return (
       <div className="p-4 flex flex-col gap-3 h-full">
         <h3 className="text-[14px] font-medium text-white">Storage</h3>
         <div className="oriel-card p-4 flex flex-col gap-2">
           <div className="flex items-baseline justify-between">
-            <span className="text-[24px] font-medium text-white tabular-nums">
-              {Math.round(telemetry?.diskPercent ?? 0)}%
-            </span>
-            <span className="text-[12px] text-[var(--ink-2)] tabular-nums">
-              {telemetry?.diskUsedGb ?? 0} GB / {telemetry?.diskTotalGb ?? 0} GB
-            </span>
+            <span className="text-[26px] font-medium text-white tabular-nums">{Math.round(telemetry?.diskPercent ?? 0)}%</span>
+            <span className="text-[12px] text-[var(--ink-2)] tabular-nums">{telemetry?.diskUsedGb ?? 0} / {telemetry?.diskTotalGb ?? 0} GB</span>
           </div>
           <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
             <div className="h-full rounded-full" style={{ width: `${telemetry?.diskPercent ?? 0}%`, background: 'var(--accent)' }} />
@@ -153,52 +272,67 @@ export function WidgetPopover({
     );
   }
 
-  if (['weather', 'hourly_weather', 'forecast', 'sun', 'aqi'].includes(widgetId)) {
+  if (widgetId === 'day-progress' || widgetId === 'month-progress' || widgetId === 'year-progress') {
+    const now = new Date();
+    const dayPct = ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100;
+    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const monthPct = (now.getDate() / daysInMonth) * 100;
+    const startOfYear = new Date(now.getFullYear(), 0, 1);
+    const dayOfYear = Math.ceil((now.getTime() - startOfYear.getTime()) / 86400000);
+    const yearPct = (dayOfYear / 365) * 100;
     return (
-      <div className="p-4 flex flex-col gap-3 h-full oriel-scroll">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-[16px] font-medium text-white">{weather?.city || config?.weatherCity}</h3>
-            <p className="text-[11.5px] text-[var(--ink-2)]">{weather?.condition || 'Loading forecast…'}</p>
-          </div>
-          <span className="text-[28px] font-medium text-white tabular-nums">
-            {weather ? (tempUnit === 'F' ? `${weather.tempF}°F` : `${weather.tempC}°C`) : '--°'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="oriel-card p-2">
-            <div className="text-[10px] text-[var(--ink-3)]">Humidity</div>
-            <div className="text-[13px] text-white tabular-nums">{weather?.humidity ?? '--'}%</div>
-          </div>
-          <div className="oriel-card p-2">
-            <div className="text-[10px] text-[var(--ink-3)]">Wind</div>
-            <div className="text-[13px] text-white tabular-nums">{weather?.windKph ?? '--'} kph</div>
-          </div>
-          <div className="oriel-card p-2">
-            <div className="text-[10px] text-[var(--ink-3)]">AQI</div>
-            <div className="text-[13px] text-white tabular-nums">{weather?.aqi ?? '—'}</div>
-          </div>
-        </div>
-
-        <div className="oriel-card p-3 flex items-center justify-between text-center tabular-nums">
-          {(weather?.hourly ?? []).slice(0, 6).map((h, i) => (
-            <div key={i} className="flex flex-col gap-1">
-              <span className="text-[10px] text-[var(--ink-3)]">{h.label}</span>
-              <span className="text-[12px] font-medium text-white">
-                {tempUnit === 'F' ? `${h.tempF}°` : `${h.tempC}°`}
-              </span>
+      <div className="p-5 flex flex-col gap-4 h-full justify-center">
+        <h3 className="text-[14px] font-medium text-white">Progress</h3>
+        {[
+          { label: 'Today', pct: dayPct },
+          { label: now.toLocaleDateString([], { month: 'long' }), pct: monthPct },
+          { label: `${now.getFullYear()}`, pct: yearPct },
+        ].map((row) => (
+          <div key={row.label} className="flex flex-col gap-1.5">
+            <div className="flex justify-between text-[12px] tabular-nums">
+              <span className="text-white">{row.label}</span>
+              <span className="text-[var(--ink-2)]">{Math.round(row.pct)}%</span>
             </div>
-          ))}
-        </div>
+            <div className="h-2.5 rounded-full bg-white/10 overflow-hidden">
+              <div className="h-full rounded-full" style={{ width: `${row.pct}%`, background: 'var(--accent)' }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  }
 
-        <div className="flex flex-col gap-1">
-          {(weather?.daily ?? []).slice(0, 5).map((d, i) => (
-            <div key={i} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white/5 text-[12px] tabular-nums">
-              <span className="text-white w-14">{d.day}</span>
-              <span className="text-[var(--ink-2)]">
-                {tempUnit === 'F' ? `${Math.round(d.minC * 9 / 5 + 32)}° / ${Math.round(d.maxC * 9 / 5 + 32)}°` : `${d.minC}° / ${d.maxC}°`}
-              </span>
+  if (widgetId === 'uptime') {
+    const secs = telemetry?.uptimeSecs ?? 0;
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    return (
+      <div className="p-5 flex flex-col justify-center items-center gap-2 h-full">
+        <span className="text-[11px] uppercase tracking-wider text-[var(--ink-3)]">Uptime</span>
+        <div className="text-[36px] font-medium text-white tabular-nums">{h}h {m}m</div>
+      </div>
+    );
+  }
+
+  // --- PRODUCTIVITY: Stopwatch / Countdown / Pomodoro / Breaks ---
+  if (widgetId === 'stopwatch') {
+    const secStr = `${Math.floor(swMs / 60000).toString().padStart(2, '0')}:${Math.floor((swMs % 60000) / 1000).toString().padStart(2, '0')}.${Math.floor((swMs % 1000) / 100)}`;
+    return (
+      <div className="p-4 flex flex-col gap-3 h-full">
+        <h3 className="text-[14px] font-medium text-white">Stopwatch</h3>
+        <div className="text-[38px] font-medium text-white text-center tabular-nums my-2">{secStr}</div>
+        <div className="flex items-center justify-center gap-2">
+          <button onClick={() => setSwRunning((r) => !r)} className="px-4 py-2 rounded-full text-[12px] font-medium flex items-center gap-1.5 cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>
+            {swRunning ? <Pause size={13} /> : <Play size={13} />} {swRunning ? 'Pause' : 'Start'}
+          </button>
+          <button onClick={() => setSwLaps((l) => [swMs, ...l].slice(0, 6))} className="px-4 py-2 rounded-full bg-white/10 text-[12px] text-white cursor-pointer">Lap</button>
+          <button onClick={() => { setSwRunning(false); setSwMs(0); setSwLaps([]); }} className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-white cursor-pointer"><RotateCcw size={13} /></button>
+        </div>
+        <div className="flex-1 oriel-scroll flex flex-col gap-1 mt-1">
+          {swLaps.map((lap, i) => (
+            <div key={i} className="oriel-card px-3 py-1.5 flex justify-between text-[12px] tabular-nums">
+              <span className="text-[var(--ink-3)]">Lap {swLaps.length - i}</span>
+              <span className="text-white">{formatClock(lap / 1000)}</span>
             </div>
           ))}
         </div>
@@ -206,7 +340,199 @@ export function WidgetPopover({
     );
   }
 
-  if (widgetId === 'world_clock') {
+  if (widgetId === 'countdown' || widgetId === 'timer' || widgetId === 'pomodoro' || widgetId === 'breaks') {
+    const preset = widgetId === 'pomodoro' ? 25 : widgetId === 'breaks' ? 20 : cdMins;
+    return (
+      <div className="p-5 flex flex-col justify-between h-full">
+        <div>
+          <h3 className="text-[15px] font-medium text-white">{meta?.name}</h3>
+          <p className="text-[11.5px] text-[var(--ink-3)] mt-0.5">Counts down right inside the center Dynamic Pill.</p>
+        </div>
+        <div className="flex items-center justify-center gap-3">
+          {[5, 10, 15, 25, 45].map((m) => (
+            <button
+              key={m}
+              onClick={() => setCdMins(m)}
+              className="px-3 py-2 rounded-xl text-[12.5px] font-medium tabular-nums cursor-pointer"
+              style={{
+                background: preset === m ? 'var(--accent)' : 'rgba(255,255,255,0.08)',
+                color: preset === m ? 'var(--accent-ink)' : 'white',
+              }}
+            >
+              {m}m
+            </button>
+          ))}
+        </div>
+        <button
+          onClick={() => {
+            api.triggerTimer(preset * 60, meta?.name || 'Timer');
+            api.closePanel();
+          }}
+          className="w-full py-2.5 rounded-full font-medium text-[13px] cursor-pointer"
+          style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+        >
+          Start {preset} min in pill
+        </button>
+      </div>
+    );
+  }
+
+  // --- PRODUCTIVITY: Colour picker ---
+  if (widgetId === 'picker') {
+    const r = parseInt(pickedHex.slice(1, 3), 16) || 0;
+    const g = parseInt(pickedHex.slice(3, 5), 16) || 0;
+    const b = parseInt(pickedHex.slice(5, 7), 16) || 0;
+    return (
+      <div className="p-5 flex flex-col gap-4 h-full">
+        <h3 className="text-[14px] font-medium text-white">Colour picker</h3>
+        <input type="color" value={pickedHex} onChange={(e) => setPickedHex(e.target.value)} className="w-full h-24 rounded-2xl border-0 bg-transparent cursor-pointer" />
+        <div className="flex flex-col gap-2">
+          {[pickedHex.toUpperCase(), `rgb(${r}, ${g}, ${b})`].map((v) => (
+            <button key={v} onClick={() => copyStr(v)} className="oriel-card oriel-card-interactive px-3.5 py-2.5 flex items-center justify-between text-[13px] font-mono text-white cursor-pointer">
+              <span>{v}</span>
+              {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} className="text-[var(--ink-3)]" />}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // --- PRODUCTIVITY: Units & Currency ---
+  if (widgetId === 'units') {
+    const n = parseFloat(unitVal) || 0;
+    const out = unitMode === 'km-mi' ? `${(n * 0.621371).toFixed(2)} mi` : unitMode === 'kg-lb' ? `${(n * 2.20462).toFixed(2)} lb` : `${((n * 9) / 5 + 32).toFixed(1)} °F`;
+    return (
+      <div className="p-5 flex flex-col gap-3 h-full">
+        <h3 className="text-[14px] font-medium text-white">Units</h3>
+        <div className="flex gap-1.5">
+          {([['km-mi', 'km → mi'], ['kg-lb', 'kg → lb'], ['c-f', '°C → °F']] as const).map(([k, l]) => (
+            <button key={k} onClick={() => setUnitMode(k)} className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer" style={{ background: unitMode === k ? 'var(--accent)' : 'rgba(255,255,255,0.08)', color: unitMode === k ? 'var(--accent-ink)' : 'white' }}>{l}</button>
+          ))}
+        </div>
+        <input value={unitVal} onChange={(e) => setUnitVal(e.target.value)} className="bg-white/8 rounded-xl px-3 py-2 text-[16px] text-white tabular-nums outline-none" />
+        <div className="oriel-card p-4 text-[26px] font-medium text-white tabular-nums text-center">{out}</div>
+      </div>
+    );
+  }
+
+  if (widgetId === 'money') {
+    const n = parseFloat(currVal) || 0;
+    const rate = currPair === 'USD-EUR' ? 0.92 : currPair === 'EUR-USD' ? 1.09 : 0.79;
+    const sym = currPair === 'USD-EUR' ? '€' : currPair === 'EUR-USD' ? '$' : '£';
+    return (
+      <div className="p-5 flex flex-col gap-3 h-full">
+        <h3 className="text-[14px] font-medium text-white">Currency</h3>
+        <div className="flex gap-1.5">
+          {(['USD-EUR', 'EUR-USD', 'USD-GBP'] as const).map((k) => (
+            <button key={k} onClick={() => setCurrPair(k)} className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer" style={{ background: currPair === k ? 'var(--accent)' : 'rgba(255,255,255,0.08)', color: currPair === k ? 'var(--accent-ink)' : 'white' }}>{k}</button>
+          ))}
+        </div>
+        <input value={currVal} onChange={(e) => setCurrVal(e.target.value)} className="bg-white/8 rounded-xl px-3 py-2 text-[16px] text-white tabular-nums outline-none" />
+        <div className="oriel-card p-4 text-[26px] font-medium text-white tabular-nums text-center">{sym}{(n * rate).toFixed(2)}</div>
+        <span className="text-[10.5px] text-[var(--ink-3)]">Indicative offline rate ({rate})</span>
+      </div>
+    );
+  }
+
+  // --- PRODUCTIVITY: Notes ---
+  if (widgetId === 'notes') {
+    return (
+      <div className="p-4 flex flex-col gap-2.5 h-full">
+        <div className="flex items-center justify-between">
+          <h3 className="text-[14px] font-medium text-white">Notes</h3>
+          <button
+            onClick={() => api.saveNote(notes[0]?.id || null, noteDraft).then((n) => setNotes([n]))}
+            className="px-3 py-1 rounded-full text-[11px] font-medium cursor-pointer"
+            style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
+          >
+            Save
+          </button>
+        </div>
+        <textarea
+          value={noteDraft}
+          onChange={(e) => setNoteDraft(e.target.value)}
+          placeholder="Write a quick thought..."
+          className="flex-1 oriel-card p-3 text-[13px] text-white bg-transparent outline-none resize-none leading-relaxed"
+        />
+      </div>
+    );
+  }
+
+  // --- DEVELOPER: Custom API & API Health ---
+  if (widgetId === 'api' || widgetId === 'api-health') {
+    const check = async () => {
+      const t0 = performance.now();
+      try {
+        const res = await fetch(apiUrl);
+        setApiMs(Math.round(performance.now() - t0));
+        const txt = await res.text();
+        setApiOut(`HTTP ${res.status} — ${txt.slice(0, 260)}`);
+      } catch (e) {
+        setApiMs(null);
+        setApiOut(`Error: ${String(e)}`);
+      }
+    };
+    return (
+      <div className="p-4 flex flex-col gap-3 h-full">
+        <h3 className="text-[14px] font-medium text-white flex items-center gap-2"><Activity size={14} className="text-emerald-400" /> {meta?.name}</h3>
+        <div className="flex gap-2">
+          <input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} className="flex-1 bg-white/8 rounded-xl px-3 py-1.5 text-[12px] text-white outline-none" />
+          <button onClick={check} className="px-3 py-1.5 rounded-xl text-[11.5px] font-medium cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>Ping</button>
+        </div>
+        {apiMs != null && <div className="text-[12px] text-emerald-400 tabular-nums">Latency: {apiMs} ms</div>}
+        <div className="flex-1 oriel-card p-3 text-[11.5px] font-mono text-[var(--ink-2)] overflow-auto whitespace-pre-wrap">{apiOut || 'Click Ping to test any URL or JSON API.'}</div>
+      </div>
+    );
+  }
+
+  // --- WEATHER ---
+  if (['weather', 'weather-hours', 'weather-days', 'weather-details', 'weather-glance', 'sun', 'air', 'temp'].includes(widgetId)) {
+    return (
+      <div className="p-4 flex flex-col gap-3 h-full oriel-scroll">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-[16px] font-medium text-white">{weather?.city || config?.weatherCity}</h3>
+            <p className="text-[11.5px] text-[var(--ink-2)]">{weather?.condition || 'Loading…'}</p>
+          </div>
+          <span className="text-[28px] font-medium text-white tabular-nums">
+            {weather ? (tempUnit === 'F' ? `${weather.tempF}°F` : `${weather.tempC}°C`) : '--°'}
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="oriel-card p-2"><div className="text-[10px] text-[var(--ink-3)]">Humidity</div><div className="text-[13px] text-white tabular-nums">{weather?.humidity ?? '--'}%</div></div>
+          <div className="oriel-card p-2"><div className="text-[10px] text-[var(--ink-3)]">Wind</div><div className="text-[13px] text-white tabular-nums">{weather?.windKph ?? '--'} kph</div></div>
+          <div className="oriel-card p-2"><div className="text-[10px] text-[var(--ink-3)]">AQI</div><div className="text-[13px] text-white tabular-nums">{weather?.aqi ?? '—'}</div></div>
+        </div>
+        <div className="oriel-card p-3 flex items-center justify-between text-center tabular-nums">
+          {(weather?.hourly ?? []).slice(0, 6).map((h, i) => (
+            <div key={i} className="flex flex-col gap-1">
+              <span className="text-[10px] text-[var(--ink-3)]">{h.label}</span>
+              <span className="text-[12px] font-medium text-white">{tempUnit === 'F' ? `${h.tempF}°` : `${h.tempC}°`}</span>
+            </div>
+          ))}
+        </div>
+        <div className="oriel-card px-3 py-2 flex justify-between text-[11.5px] text-[var(--ink-2)] tabular-nums">
+          <span>Sunrise {weather?.sunrise ?? '--:--'}</span>
+          <span>Sunset {weather?.sunset ?? '--:--'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (widgetId === 'moon') {
+    const mp = getMoonPhase();
+    return (
+      <div className="p-5 flex flex-col items-center justify-center gap-3 h-full text-center">
+        <span className="w-16 h-16 rounded-full bg-indigo-500/20 flex items-center justify-center"><Moon size={32} className="text-indigo-200" /></span>
+        <div className="text-[18px] font-medium text-white">{mp.name}</div>
+        <div className="text-[12.5px] text-[var(--ink-2)] tabular-nums">{mp.illum}% illuminated</div>
+      </div>
+    );
+  }
+
+  // --- CLOCKS ---
+  if (widgetId === 'clocks' || widgetId === 'clock-world' || widgetId === 'world_clock') {
     const now = new Date();
     const zones = config?.worldClocks ?? ['Europe/London', 'America/New_York', 'Asia/Tokyo'];
     return (
@@ -215,11 +541,7 @@ export function WidgetPopover({
         {zones.map((tz) => {
           const city = tz.split('/').pop()?.replace(/_/g, ' ') || tz;
           let time = '';
-          try {
-            time = now.toLocaleTimeString([], { timeZone: tz, hour: 'numeric', minute: '2-digit' });
-          } catch {
-            time = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-          }
+          try { time = now.toLocaleTimeString([], { timeZone: tz, hour: 'numeric', minute: '2-digit' }); } catch { time = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
           return (
             <div key={tz} className="oriel-card px-3.5 py-3 flex items-center justify-between">
               <span className="text-[13px] text-white font-medium">{city}</span>
@@ -231,7 +553,21 @@ export function WidgetPopover({
     );
   }
 
-  if (widgetId === 'todos') {
+  if (widgetId === 'date') {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), 0, 1);
+    const doy = Math.ceil((now.getTime() - start.getTime()) / 86400000);
+    const wk = Math.ceil(doy / 7);
+    return (
+      <div className="p-5 flex flex-col justify-center items-center gap-2 h-full text-center">
+        <div className="text-[32px] font-medium text-white tabular-nums">Week {wk}</div>
+        <div className="text-[13px] text-[var(--ink-2)] tabular-nums">Day {doy} of {now.getFullYear()}</div>
+      </div>
+    );
+  }
+
+  // --- TODOS / HEADLINES / QUOTE / GITHUB / COINS ---
+  if (widgetId === 'todos' || widgetId === 'todo') {
     const add = async (e: React.FormEvent) => {
       e.preventDefault();
       if (!todoInput.trim()) return;
@@ -243,48 +579,19 @@ export function WidgetPopover({
       <div className="p-4 flex flex-col gap-3 h-full">
         <h3 className="text-[14px] font-medium text-white">To-dos</h3>
         <form onSubmit={add} className="flex items-center gap-2">
-          <input
-            value={todoInput}
-            onChange={(e) => setTodoInput(e.target.value)}
-            placeholder="Add a task..."
-            className="flex-1 bg-white/6 border border-white/8 rounded-xl px-3 py-2 text-[12px] text-white outline-none focus:border-[var(--edge-strong)]"
-          />
-          <button type="submit" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/18 flex items-center justify-center text-white cursor-pointer">
-            <Plus size={14} />
-          </button>
+          <input value={todoInput} onChange={(e) => setTodoInput(e.target.value)} placeholder="Add a task..." className="flex-1 bg-white/6 border border-white/8 rounded-xl px-3 py-2 text-[12px] text-white outline-none focus:border-[var(--edge-strong)]" />
+          <button type="submit" className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/18 flex items-center justify-center text-white cursor-pointer"><Plus size={14} /></button>
         </form>
         <div className="flex-1 oriel-scroll flex flex-col gap-1.5">
           {todos.map((t) => (
             <div key={t.id} className="oriel-card px-3 py-2 flex items-center justify-between gap-2 text-[12.5px]">
-              <button
-                onClick={async () => {
-                  await api.toggleTodo(t.id);
-                  api.listTodos().then(setTodos);
-                }}
-                className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer"
-              >
-                <span
-                  className="w-4 h-4 rounded-full border flex items-center justify-center shrink-0"
-                  style={{
-                    borderColor: t.done ? 'var(--accent)' : 'rgba(255,255,255,0.28)',
-                    background: t.done ? 'var(--accent)' : 'transparent',
-                  }}
-                >
+              <button onClick={async () => { await api.toggleTodo(t.id); api.listTodos().then(setTodos); }} className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer">
+                <span className="w-4 h-4 rounded-full border flex items-center justify-center shrink-0" style={{ borderColor: t.done ? 'var(--accent)' : 'rgba(255,255,255,0.28)', background: t.done ? 'var(--accent)' : 'transparent' }}>
                   {t.done && <Check size={10} className="text-white" />}
                 </span>
-                <span className={`truncate ${t.done ? 'line-through text-[var(--ink-3)]' : 'text-white'}`}>
-                  {t.text}
-                </span>
+                <span className={`truncate ${t.done ? 'line-through text-[var(--ink-3)]' : 'text-white'}`}>{t.text}</span>
               </button>
-              <button
-                onClick={async () => {
-                  await api.deleteTodo(t.id);
-                  api.listTodos().then(setTodos);
-                }}
-                className="text-[var(--ink-3)] hover:text-rose-400 cursor-pointer"
-              >
-                <Trash2 size={12} />
-              </button>
+              <button onClick={async () => { await api.deleteTodo(t.id); api.listTodos().then(setTodos); }} className="text-[var(--ink-3)] hover:text-rose-400 cursor-pointer"><Trash2 size={12} /></button>
             </div>
           ))}
         </div>
@@ -297,35 +604,16 @@ export function WidgetPopover({
       <div className="p-4 flex flex-col gap-3 h-full">
         <div className="flex items-center justify-between">
           <h3 className="text-[14px] font-medium text-white">Headlines</h3>
-          <button
-            onClick={() => api.getHeadlines(rssSource, config?.customRssUrl || '').then(setHeadlines)}
-            className="text-[var(--ink-3)] hover:text-white cursor-pointer"
-          >
-            <RefreshCw size={13} />
-          </button>
+          <button onClick={() => api.getHeadlines(rssSource, config?.customRssUrl || '').then(setHeadlines)} className="text-[var(--ink-3)] hover:text-white cursor-pointer"><RefreshCw size={13} /></button>
         </div>
         <div className="flex gap-1.5 overflow-x-auto pb-0.5">
           {RSS_SOURCES.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => setRssSource(s.id)}
-              className="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer"
-              style={{
-                background: rssSource === s.id ? 'var(--accent)' : 'rgba(255,255,255,0.07)',
-                color: rssSource === s.id ? 'var(--accent-ink)' : 'var(--ink-2)',
-              }}
-            >
-              {s.label}
-            </button>
+            <button key={s.id} onClick={() => setRssSource(s.id)} className="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer" style={{ background: rssSource === s.id ? 'var(--accent)' : 'rgba(255,255,255,0.07)', color: rssSource === s.id ? 'var(--accent-ink)' : 'var(--ink-2)' }}>{s.label}</button>
           ))}
         </div>
         <div className="flex-1 oriel-scroll flex flex-col gap-1.5">
           {headlines.map((h, i) => (
-            <button
-              key={i}
-              onClick={() => api.launchTarget(h.url)}
-              className="oriel-card oriel-card-interactive px-3 py-2.5 text-left cursor-pointer"
-            >
+            <button key={i} onClick={() => api.launchTarget(h.url)} className="oriel-card oriel-card-interactive px-3 py-2.5 text-left cursor-pointer">
               <div className="text-[12.5px] text-white font-medium leading-snug">{h.title}</div>
               <div className="text-[10.5px] text-[var(--ink-3)] mt-1">{h.published}</div>
             </button>
@@ -345,80 +633,48 @@ export function WidgetPopover({
           <p className="text-[12.5px] text-[var(--ink-2)] mt-3">— {q.author}</p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => setQuoteIdx((i) => (i + 1) % DAILY_QUOTES.length)}
-            className="px-3 py-1.5 rounded-full bg-white/8 hover:bg-white/14 text-[12px] text-white cursor-pointer"
-          >
-            Another line
-          </button>
-          <button
-            onClick={async () => {
-              await api.copyText(`"${q.text}" — ${q.author}`).catch(() => {});
-              setCopiedQuote(true);
-              window.setTimeout(() => setCopiedQuote(false), 1200);
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] cursor-pointer"
-            style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
-          >
-            {copiedQuote ? <Check size={12} /> : <Copy size={12} />}
-            {copiedQuote ? 'Copied' : 'Copy'}
+          <button onClick={() => setQuoteIdx((i) => (i + 1) % DAILY_QUOTES.length)} className="px-3 py-1.5 rounded-full bg-white/8 hover:bg-white/14 text-[12px] text-white cursor-pointer">Another line</button>
+          <button onClick={() => copyStr(`"${q.text}" — ${q.author}`)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>
+            {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? 'Copied' : 'Copy'}
           </button>
         </div>
       </div>
     );
   }
 
-  if (widgetId === 'github') {
+  if (widgetId.startsWith('github')) {
     return (
       <div className="p-4 flex flex-col gap-3 h-full">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-[14px] font-medium text-white">GitHub</h3>
+            <h3 className="text-[14px] font-medium text-white">{meta?.name || 'GitHub'}</h3>
             <p className="text-[11px] text-[var(--ink-3)]">{github?.username || 'Configure in Settings'}</p>
           </div>
-          <span className="text-[20px] font-medium text-white tabular-nums">
-            {github?.commitsToday ?? 0} today
-          </span>
+          <span className="text-[20px] font-medium text-white tabular-nums">{github?.commitsToday ?? 0} today</span>
         </div>
         <div className="oriel-card p-3 flex items-end justify-between gap-2 h-24">
           {(github?.recentDays ?? [0, 0, 0, 0, 0, 0, 0]).map((c, i) => (
             <div key={i} className="flex-1 flex flex-col items-center gap-1">
-              <div
-                className="w-full rounded-md transition-all"
-                style={{
-                  height: `${Math.max(8, Math.min(60, c * 10))}px`,
-                  background: c === 0 ? 'rgba(255,255,255,0.1)' : '#34d399',
-                }}
-              />
+              <div className="w-full rounded-md" style={{ height: `${Math.max(8, Math.min(60, c * 10))}px`, background: c === 0 ? 'rgba(255,255,255,0.1)' : '#34d399' }} />
               <span className="text-[9.5px] text-[var(--ink-3)] tabular-nums">{c}</span>
             </div>
           ))}
         </div>
-        <button
-          onClick={() => api.launchTarget(github?.username ? `https://github.com/${github.username}` : 'https://github.com')}
-          className="oriel-card oriel-card-interactive px-3 py-2 flex items-center justify-center gap-1.5 text-[12px] text-white cursor-pointer"
-        >
-          Open GitHub <ExternalLink size={12} />
-        </button>
+        <button onClick={() => api.launchTarget(github?.username ? `https://github.com/${github.username}` : 'https://github.com')} className="oriel-card oriel-card-interactive px-3 py-2 flex items-center justify-center gap-1.5 text-[12px] text-white cursor-pointer">Open GitHub <ExternalLink size={12} /></button>
       </div>
     );
   }
 
-  if (widgetId === 'crypto') {
+  if (widgetId === 'coins') {
     return (
       <div className="p-4 flex flex-col gap-2.5 h-full">
         <h3 className="text-[14px] font-medium text-white">Coin prices</h3>
         {crypto.map((c) => (
           <div key={c.symbol} className="oriel-card px-3.5 py-3 flex items-center justify-between">
-            <div>
-              <div className="text-[13px] font-medium text-white">{c.name}</div>
-              <div className="text-[10.5px] text-[var(--ink-3)]">{c.symbol}</div>
-            </div>
+            <div><div className="text-[13px] font-medium text-white">{c.name}</div><div className="text-[10.5px] text-[var(--ink-3)]">{c.symbol}</div></div>
             <div className="text-right tabular-nums">
               <div className="text-[13.5px] font-medium text-white">${c.price.toLocaleString()}</div>
-              <div className={`text-[10.5px] ${c.changePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {c.changePct >= 0 ? '+' : ''}{c.changePct.toFixed(2)}%
-              </div>
+              <div className={`text-[10.5px] ${c.changePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{c.changePct >= 0 ? '+' : ''}{c.changePct.toFixed(2)}%</div>
             </div>
           </div>
         ))}
@@ -426,22 +682,35 @@ export function WidgetPopover({
     );
   }
 
-  // Fallback for dashboard/API widgets across all 12 categories
+  // Action widgets
+  if (widgetId === 'bin' || widgetId === 'snip' || widgetId === 'desktop' || widgetId === 'osk') {
+    const actionMap: Record<string, string> = { bin: 'recycle_bin', snip: 'snip', desktop: 'desktop', osk: 'osk' };
+    return (
+      <div className="p-5 flex flex-col justify-between h-full">
+        <div>
+          <h3 className="text-[16px] font-medium text-white">{meta?.name}</h3>
+          <p className="text-[12.5px] text-[var(--ink-2)] mt-1">{meta?.description}</p>
+        </div>
+        <button onClick={() => { api.closePanel(); api.runPowerAction(actionMap[widgetId]); }} className="w-full py-2.5 rounded-full font-medium text-[12.5px] cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>Run {meta?.name}</button>
+      </div>
+    );
+  }
+
+  // Connected API / Dashboard widgets across Finance, AI, Analytics, Social, Developer
   return (
     <div className="p-5 flex flex-col justify-between h-full">
       <div>
-        <span className="text-[11px] text-[var(--ink-3)] uppercase tracking-wider">{meta?.category || 'Widget'}</span>
+        <span className="text-[10.5px] text-[var(--ink-3)] uppercase tracking-wider">{meta?.category || 'Widget'}</span>
         <h3 className="text-[18px] font-medium text-white mt-1">{meta?.name || widgetId}</h3>
-        <p className="text-[12.5px] text-[var(--ink-2)] mt-2 leading-relaxed">
-          {meta?.description || 'Open-source modular widget slot.'}
-        </p>
+        <p className="text-[12.5px] text-[var(--ink-2)] mt-2 leading-relaxed">{meta?.description}</p>
+        {meta?.apiKeyName && (
+          <p className="text-[11px] text-[var(--ink-3)] mt-3">
+            Connect a read-only <code className="text-white/80">{meta.apiKeyName}</code> API key in Settings or open the live dashboard below.
+          </p>
+        )}
       </div>
       {meta?.dashboardUrl && (
-        <button
-          onClick={() => api.launchTarget(meta.dashboardUrl!)}
-          className="w-full py-2.5 rounded-xl font-medium text-[12.5px] flex items-center justify-center gap-2 cursor-pointer"
-          style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}
-        >
+        <button onClick={() => api.launchTarget(meta.dashboardUrl!)} className="w-full py-2.5 rounded-full font-medium text-[12.5px] flex items-center justify-center gap-2 cursor-pointer" style={{ background: 'var(--accent)', color: 'var(--accent-ink)' }}>
           Open {meta.name} dashboard <ExternalLink size={13} />
         </button>
       )}
