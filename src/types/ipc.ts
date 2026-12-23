@@ -121,6 +121,15 @@ export interface MediaState {
   lyrics: LyricLine[];
 }
 
+export interface TotpCodeView {
+  id: string;
+  issuer: string;
+  label: string;
+  code: string;
+  secondsRemaining: number;
+  period: number;
+}
+
 export interface NotificationItem {
   id: string;
   appName: string;

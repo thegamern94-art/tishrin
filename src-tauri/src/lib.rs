@@ -329,32 +329,57 @@ fn delete_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn list_notifications(state: State<'_, AppState>) -> Result<Vec<NotificationItem>, String> {
-    state.db.list_notifications()
+fn list_totp(state: State<'_, AppState>) -> Result<Vec<TotpCodeView>, String> {
+    let raw = state.db.list_totp_raw()?;
+    let mut out = Vec::new();
+    for (id, issuer, label, secret) in raw {
+        if let Ok(view) = notify::totp::generate_totp_now(&id, &issuer, &label, &secret) {
+            out.push(view);
+        }
+    }
+    Ok(out)
 }
 
 #[tauri::command]
-fn push_demo_notification(
-    app: AppHandle,
+fn add_totp(
     state: State<'_, AppState>,
-    app_name: String,
-    title: String,
-    body: String,
-) -> Result<NotificationItem, String> {
+    issuer: String,
+    label: String,
+    secret_or_uri: String,
+) -> Result<TotpCodeView, String> {
+    let (iss, lbl, secret) = notify::totp::parse_totp_input(&issuer, &label, &secret_or_uri)?;
+    let id = state.db.add_totp_account(&iss, &lbl, &secret)?;
+    notify::totp::generate_totp_now(&id, &iss, &lbl, &secret)
+}
+
+#[tauri::command]
+fn delete_totp(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_totp_account(&id)
+}
+
+#[tauri::command]
+fn show_totp_in_pill(app: AppHandle, code: String, issuer: String, seconds_remaining: u8) {
     let now = chrono::Utc::now().timestamp_millis();
-    let otp = notify::listener::extract_otp(&format!("{title} {body}"));
     let item = NotificationItem {
-        id: uuid::Uuid::new_v4().to_string(),
-        app_name,
-        title,
-        body,
+        id: format!("totp-{}", now),
+        app_name: issuer.clone(),
+        title: format!("{issuer} 2FA"),
+        body: "Authenticator code".into(),
         timestamp_ms: now,
-        otp_expires_ms: otp.as_ref().map(|_| now + 120_000),
-        otp_code: otp,
+        otp_code: Some(code),
+        otp_expires_ms: Some(now + (seconds_remaining as i64) * 1000),
     };
-    state.db.record_notification(&item)?;
     let _ = app.emit("notification:new", &item);
-    Ok(item)
+}
+
+#[tauri::command]
+fn clear_notifications(state: State<'_, AppState>) -> Result<(), String> {
+    state.db.clear_notifications()
+}
+
+#[tauri::command]
+fn list_notifications(state: State<'_, AppState>) -> Result<Vec<NotificationItem>, String> {
+    state.db.list_notifications()
 }
 
 #[tauri::command]
@@ -469,6 +494,7 @@ fn open_panel(
         "search" | "all_apps" => (560, 460),
         "settings" => (680, 560),
         "calendar" => (390, 540),
+        "authenticator" => (400, 540),
         "quick_settings" => (370, 470),
         "home" => (410, 665),
         _ => (380, 420),
@@ -775,7 +801,11 @@ pub fn run() {
             save_note,
             delete_note,
             list_notifications,
-            push_demo_notification,
+            clear_notifications,
+            list_totp,
+            add_totp,
+            delete_totp,
+            show_totp_in_pill,
             get_weather,
             get_bluetooth_devices,
             list_wallpapers,

@@ -334,16 +334,16 @@ export function HomePanel({
         </button>
 
         <button
-          onClick={() => api.pushDemoNotification('Tishrīn', 'Login code', 'Your sign-in code is 482 913').catch(() => {})}
+          onClick={() => onNavigate('authenticator')}
           className="oriel-card oriel-card-interactive p-3 flex flex-col gap-1 text-left cursor-pointer min-w-0"
-          title="Click to test a local OTP pill alert"
+          title="Open real 2FA Authenticator & Windows notifications"
         >
           <div className="flex items-center justify-between text-[11px] text-[var(--ink-2)]">
-            <span className="flex items-center gap-1"><Bell size={12} className="text-[var(--accent)]" /> Alerts</span>
+            <span className="flex items-center gap-1"><Bell size={12} className="text-[var(--accent)]" /> 2FA &amp; Alerts</span>
             <span className="tabular-nums text-[var(--ink-3)]">{notifications.length}</span>
           </div>
           <div className="text-[12px] font-medium text-white truncate">
-            {notifications[0]?.title || 'Test OTP pill'}
+            {notifications[0]?.title || 'Authenticator & alerts'}
           </div>
         </button>
       </div>

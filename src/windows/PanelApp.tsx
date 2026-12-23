@@ -7,6 +7,7 @@ import { SearchPanel } from '../components/panels/SearchPanel';
 import { CalendarPanel } from '../components/panels/CalendarPanel';
 import { QuickControlsPanel } from '../components/panels/QuickControlsPanel';
 import { WallpaperPanel } from '../components/panels/WallpaperPanel';
+import { AuthenticatorPanel } from '../components/panels/AuthenticatorPanel';
 import { WidgetPopover } from '../components/panels/WidgetPopover';
 import { SettingsPanel } from '../components/panels/SettingsPanel';
 
@@ -79,6 +80,7 @@ export function PanelApp() {
         <SearchPanel config={config} initialAllApps={active.panel === 'all_apps'} onNavigate={navigate} />
       )}
       {active.panel === 'calendar' && <CalendarPanel config={config} onNavigate={navigate} />}
+      {active.panel === 'authenticator' && <AuthenticatorPanel />}
       {active.panel === 'quick_settings' && <QuickControlsPanel config={config} onNavigate={navigate} />}
       {active.panel === 'wallpaper' && <WallpaperPanel />}
       {active.panel === 'settings' && (

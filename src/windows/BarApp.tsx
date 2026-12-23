@@ -159,7 +159,6 @@ export function BarApp() {
         if (!prev || !prev.running) return prev;
         if (prev.remainingSecs <= 1) {
           setMascotMood('happy');
-          api.pushDemoNotification('Tishrīn', 'Timer done', `${prev.label} finished!`).catch(() => {});
           window.setTimeout(() => setMascotMood('idle'), 1500);
           return null;
         }

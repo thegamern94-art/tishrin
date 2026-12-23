@@ -71,6 +71,13 @@ impl Database {
                 otp_code TEXT,
                 otp_expires_ms INTEGER
             );
+            CREATE TABLE IF NOT EXISTS totp_accounts (
+                id TEXT PRIMARY KEY,
+                issuer TEXT NOT NULL,
+                label TEXT NOT NULL,
+                secret_b32 TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             ",
         )
         .map_err(|e| e.to_string())
@@ -326,5 +333,42 @@ impl Database {
             })
             .map_err(|e| e.to_string())?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn add_totp_account(&self, issuer: &str, label: &str, secret_b32: &str) -> Result<String, String> {
+        let id = Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().timestamp_millis();
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO totp_accounts (id, issuer, label, secret_b32, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, issuer, label, secret_b32, now],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    pub fn list_totp_raw(&self) -> Result<Vec<(String, String, String, String)>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT id, issuer, label, secret_b32 FROM totp_accounts ORDER BY created_at ASC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
+    pub fn delete_totp_account(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM totp_accounts WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn clear_notifications(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM notifications", [])
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 }
