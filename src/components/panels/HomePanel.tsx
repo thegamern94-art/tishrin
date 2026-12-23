@@ -9,6 +9,7 @@ import {
   Pause,
   Play,
   Plus,
+  RotateCcw,
   Settings,
   SkipBack,
   SkipForward,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  ActiveTimer,
   AppConfig,
   CalendarEvent,
   MediaState,
@@ -25,7 +27,7 @@ import type {
   TodoItem,
   WeatherData,
 } from '../../types/ipc';
-import { api } from '../../lib/tauri';
+import { api, safeEmit, safeListen } from '../../lib/tauri';
 import { formatClock, formatTimeShort } from '../../lib/pillQueue';
 import { TishrinMascot } from '../TishrinMascot';
 
@@ -51,6 +53,7 @@ export function HomePanel({
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [quickInput, setQuickInput] = useState('');
   const [mascotHappy, setMascotHappy] = useState(false);
+  const [activeTimer, setActiveTimer] = useState<ActiveTimer | null>(null);
 
   const loadAll = () => {
     api.getMedia().then(setMedia).catch(() => {});
@@ -63,8 +66,16 @@ export function HomePanel({
 
   useEffect(() => {
     loadAll();
+    let unsub: (() => void) | null = null;
+    safeListen<ActiveTimer | null>('timer:state', setActiveTimer).then((u) => {
+      unsub = u;
+      safeEmit('timer:request').catch(() => {});
+    });
     const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      if (unsub) unsub();
+    };
   }, [config?.weatherCity]);
 
   const userName = config?.userName || 'Friend';
@@ -233,35 +244,95 @@ export function HomePanel({
         </button>
       )}
 
-      {/* Timer + Focus row */}
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          onClick={() => {
-            api.triggerTimer(600, 'Timer');
-            api.closePanel();
-          }}
-          className="oriel-card oriel-card-interactive p-3 flex flex-col gap-1 text-left cursor-pointer"
-        >
-          <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
-            <Timer size={12.5} className="text-amber-400" />
-            <span>Timer</span>
+      {/* Timer + Focus row (shows live Pause / Resume / Reset / Stop when running!) */}
+      {activeTimer ? (
+        <div className="oriel-card p-3 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Timer
+                size={14}
+                className={activeTimer.running ? 'text-amber-400 shrink-0' : 'text-[var(--ink-3)] shrink-0'}
+              />
+              <span className="text-[12.5px] font-medium text-white truncate">{activeTimer.label}</span>
+              <span
+                className={`text-[15px] font-medium tabular-nums ${
+                  activeTimer.running ? 'text-amber-300' : 'text-[var(--ink-2)]'
+                }`}
+              >
+                {formatClock(activeTimer.remainingSecs)}
+              </span>
+              {!activeTimer.running && (
+                <span className="text-[10.5px] text-[var(--ink-3)]">Paused</span>
+              )}
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                onClick={() => safeEmit('timer:control', { action: 'toggle' }).catch(() => {})}
+                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer"
+                title={activeTimer.running ? 'Pause' : 'Resume'}
+              >
+                {activeTimer.running ? <Pause size={12.5} /> : <Play size={12.5} className="ml-0.5" />}
+              </button>
+              <button
+                onClick={() => safeEmit('timer:control', { action: 'reset' }).catch(() => {})}
+                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer"
+                title="Reset"
+              >
+                <RotateCcw size={12} />
+              </button>
+              <button
+                onClick={() => safeEmit('timer:control', { action: 'stop' }).catch(() => {})}
+                className="w-7 h-7 rounded-full bg-rose-500/20 hover:bg-rose-500/35 flex items-center justify-center text-rose-200 cursor-pointer"
+                title="Stop"
+              >
+                <X size={13} />
+              </button>
+            </div>
           </div>
-          <div className="text-[13px] font-medium text-white">Start 10 min</div>
-        </button>
-        <button
-          onClick={() => {
-            api.triggerTimer(1500, 'Focus');
-            api.closePanel();
-          }}
-          className="oriel-card oriel-card-interactive p-3 flex flex-col gap-1 text-left cursor-pointer"
-        >
-          <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
-            <Focus size={12.5} className="text-[var(--accent)]" />
-            <span>Focus</span>
+          <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${
+                  activeTimer.totalSecs > 0
+                    ? Math.max(0, Math.min(100, (activeTimer.remainingSecs / activeTimer.totalSecs) * 100))
+                    : 0
+                }%`,
+                background: activeTimer.running ? 'var(--timer-accent)' : 'rgba(255,255,255,0.3)',
+              }}
+            />
           </div>
-          <div className="text-[13px] font-medium text-white">Start a session</div>
-        </button>
-      </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            onClick={() => {
+              api.triggerTimer(600, 'Timer');
+              api.closePanel();
+            }}
+            className="oriel-card oriel-card-interactive p-3 flex flex-col gap-1 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
+              <Timer size={12.5} className="text-amber-400" />
+              <span>Timer</span>
+            </div>
+            <div className="text-[13px] font-medium text-white">Start 10 min</div>
+          </button>
+          <button
+            onClick={() => {
+              api.triggerTimer(1500, 'Focus');
+              api.closePanel();
+            }}
+            className="oriel-card oriel-card-interactive p-3 flex flex-col gap-1 text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-1.5 text-[11px] text-[var(--ink-2)]">
+              <Focus size={12.5} className="text-[var(--accent)]" />
+              <span>Focus</span>
+            </div>
+            <div className="text-[13px] font-medium text-white">Start a session</div>
+          </button>
+        </div>
+      )}
 
       {/* Stash card */}
       <div className="oriel-card p-3 flex flex-col gap-2">

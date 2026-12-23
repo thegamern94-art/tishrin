@@ -10,10 +10,12 @@ import {
   KeyRound,
   Pause,
   Play,
+  RotateCcw,
   SkipBack,
   SkipForward,
   Sparkles,
   Timer,
+  X,
 } from 'lucide-react';
 import type {
   ActiveTimer,
@@ -43,6 +45,8 @@ interface DynamicPillProps {
   onHoverLeave: () => void;
   onClick: () => void;
   onDismissOtp: () => void;
+  onToggleTimerPause: () => void;
+  onResetTimer: () => void;
   onCancelTimer: () => void;
 }
 
@@ -62,6 +66,9 @@ export function DynamicPill({
   onHoverLeave,
   onClick,
   onDismissOtp,
+  onToggleTimerPause,
+  onResetTimer,
+  onCancelTimer,
 }: DynamicPillProps) {
   const [hovered, setHovered] = useState(false);
   const [copiedOtp, setCopiedOtp] = useState(false);
@@ -388,15 +395,59 @@ export function DynamicPill({
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
-            className="flex items-center gap-2.5 px-1 min-w-[165px] justify-between"
+            className="flex items-center gap-2 px-1 justify-between whitespace-nowrap"
           >
             <div className="flex items-center gap-1.5">
-              <Timer size={13} className="text-amber-400" />
+              <Timer
+                size={13}
+                className={timer.running ? 'text-amber-400' : 'text-[var(--ink-3)]'}
+              />
               <span className="text-[12px] font-medium text-white">{timer.label}</span>
+              <span
+                className={`text-[12.5px] font-medium tabular-nums ml-0.5 ${
+                  timer.running ? 'text-amber-300' : 'text-[var(--ink-2)]'
+                }`}
+              >
+                {formatClock(timer.remainingSecs)}
+              </span>
+              {!timer.running && (
+                <span className="text-[10px] text-[var(--ink-3)] ml-0.5">Paused</span>
+              )}
             </div>
-            <span className="text-[12.5px] font-medium text-amber-300 tabular-nums">
-              {formatClock(timer.remainingSecs)}
-            </span>
+            <div className="flex items-center gap-1 ml-1 shrink-0">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleTimerPause();
+                }}
+                className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white cursor-pointer"
+                title={timer.running ? 'Pause timer' : 'Resume timer'}
+              >
+                {timer.running ? <Pause size={11} /> : <Play size={11} className="ml-0.5" />}
+              </button>
+              {hovered && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onResetTimer();
+                  }}
+                  className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer"
+                  title="Reset timer"
+                >
+                  <RotateCcw size={11} />
+                </button>
+              )}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCancelTimer();
+                }}
+                className="w-6 h-6 rounded-full bg-white/10 hover:bg-rose-500/35 flex items-center justify-center text-[var(--ink-2)] hover:text-rose-200 cursor-pointer"
+                title="Stop timer"
+              >
+                <X size={11} />
+              </button>
+            </div>
           </motion.div>
         )}
 

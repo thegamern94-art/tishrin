@@ -24,7 +24,7 @@ import type {
   WeatherData,
   WindowInfo,
 } from '../types/ipc';
-import { api, applyThemePalette, safeListen } from '../lib/tauri';
+import { api, applyThemePalette, safeEmit, safeListen } from '../lib/tauri';
 import { formatTimeShort, resolvePillMode } from '../lib/pillQueue';
 import { DynamicPill } from '../components/DynamicPill';
 import { AppGlyph, Sparkline, WindowsLogo } from '../components/Sparkline';
@@ -58,6 +58,8 @@ export function BarApp() {
   const [meeting, setMeeting] = useState<MeetingAlert | null>(null);
   const [headphones, setHeadphones] = useState<BluetoothDevice | null>(null);
   const [timer, setTimer] = useState<ActiveTimer | null>(null);
+  const timerRef = useRef<ActiveTimer | null>(null);
+  timerRef.current = timer;
   const [dragOverCount, setDragOverCount] = useState(0);
   const [taskbarPinned, setTaskbarPinned] = useState<InstalledApp[]>([]);
   const [liveWindows, setLiveWindows] = useState<WindowInfo[]>([]);
@@ -89,6 +91,19 @@ export function BarApp() {
       setTimer({ totalSecs: seconds, remainingSecs: seconds, label, running: true });
       setMascotMood('happy');
       window.setTimeout(() => setMascotMood('idle'), 900);
+    }).then((u) => unsubs.push(u));
+    safeListen<void>('timer:request', () => {
+      safeEmit('timer:state', timerRef.current).catch(() => {});
+    }).then((u) => unsubs.push(u));
+    safeListen<{ action: 'toggle' | 'pause' | 'resume' | 'reset' | 'stop' }>('timer:control', ({ action }) => {
+      setTimer((prev) => {
+        if (!prev) return null;
+        if (action === 'stop') return null;
+        if (action === 'pause') return { ...prev, running: false };
+        if (action === 'resume') return { ...prev, running: true };
+        if (action === 'reset') return { ...prev, remainingSecs: prev.totalSecs, running: true };
+        return { ...prev, running: !prev.running };
+      });
     }).then((u) => unsubs.push(u));
     safeListen<void>('hotkey:search', () => {
       api.openPanel('search', undefined, window.innerWidth / 2, 0);
@@ -141,6 +156,11 @@ export function BarApp() {
     const id = window.setInterval(load, 2500);
     return () => window.clearInterval(id);
   }, []);
+
+  // Sync active timer state to Home Panel
+  useEffect(() => {
+    safeEmit('timer:state', timer).catch(() => {});
+  }, [timer]);
 
   // Clock + Timer countdown
   useEffect(() => {
@@ -442,6 +462,12 @@ export function BarApp() {
           onHoverLeave={handlePillHoverLeave}
           onClick={() => api.openPanel('home', undefined, window.innerWidth / 2, 0)}
           onDismissOtp={() => setActiveOtp(null)}
+          onToggleTimerPause={() =>
+            setTimer((prev) => (prev ? { ...prev, running: !prev.running } : null))
+          }
+          onResetTimer={() =>
+            setTimer((prev) => (prev ? { ...prev, remainingSecs: prev.totalSecs, running: true } : null))
+          }
           onCancelTimer={() => setTimer(null)}
         />
       </div>
