@@ -1,0 +1,299 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemePalette {
+    pub wallpaper_path: Option<String>,
+    pub base: String,
+    pub bg_pill: String,
+    pub bg_panel: String,
+    pub bg_card: String,
+    pub bg_card_hover: String,
+    pub edge: String,
+    pub edge_strong: String,
+    pub accent: String,
+    pub accent_soft: String,
+    pub accent_ink: String,
+    pub glow: String,
+    pub is_dark_wallpaper: bool,
+}
+
+impl Default for ThemePalette {
+    fn default() -> Self {
+        Self {
+            wallpaper_path: None,
+            base: "#12100f".into(),
+            bg_pill: "rgba(22, 18, 16, 0.78)".into(),
+            bg_panel: "rgba(18, 15, 13, 0.88)".into(),
+            bg_card: "rgba(255, 255, 255, 0.068)".into(),
+            bg_card_hover: "rgba(255, 255, 255, 0.11)".into(),
+            edge: "rgba(255, 255, 255, 0.11)".into(),
+            edge_strong: "rgba(255, 255, 255, 0.22)".into(),
+            accent: "#c9623c".into(),
+            accent_soft: "rgba(201, 98, 60, 0.22)".into(),
+            accent_ink: "#fff5f0".into(),
+            glow: "rgba(201, 98, 60, 0.18)".into(),
+            is_dark_wallpaper: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TelemetrySnapshot {
+    pub cpu_percent: f32,
+    pub cpu_history: Vec<f32>,
+    pub memory_percent: f32,
+    pub memory_used_gb: f32,
+    pub memory_total_gb: f32,
+    pub disk_used_gb: f32,
+    pub disk_total_gb: f32,
+    pub disk_percent: f32,
+    pub net_rx_kbps: f64,
+    pub net_tx_kbps: f64,
+    pub uptime_secs: u64,
+    pub battery_percent: Option<u8>,
+    pub battery_charging: bool,
+    pub battery_minutes_left: Option<u32>,
+    pub power_saver: bool,
+    pub top_cpu_apps: Vec<ProcessMetric>,
+    pub top_memory_apps: Vec<ProcessMetric>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessMetric {
+    pub name: String,
+    pub cpu_percent: f32,
+    pub memory_mb: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemControlsState {
+    pub volume: u8,
+    pub muted: bool,
+    pub mic_muted: bool,
+    pub brightness: Option<u8>,
+    pub brightness_supported: bool,
+    pub wifi_enabled: bool,
+    pub bluetooth_enabled: bool,
+    pub night_light: bool,
+    pub dark_mode: bool,
+    pub battery_percent: Option<u8>,
+    pub battery_charging: bool,
+    pub battery_minutes_left: Option<u32>,
+    pub power_saver: bool,
+    pub dnd: bool,
+    pub keep_awake: bool,
+    pub local_ip: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaState {
+    pub active: bool,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub app_name: String,
+    pub playing: bool,
+    pub position_secs: f64,
+    pub duration_secs: f64,
+    pub cover_data_url: Option<String>,
+    pub lyric_line: Option<String>,
+    pub lyrics: Vec<LyricLine>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LyricLine {
+    pub time_secs: f64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationItem {
+    pub id: String,
+    pub app_name: String,
+    pub title: String,
+    pub body: String,
+    pub timestamp_ms: i64,
+    pub otp_code: Option<String>,
+    pub otp_expires_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BluetoothDevice {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub connected: bool,
+    pub battery_left: Option<u8>,
+    pub battery_right: Option<u8>,
+    pub battery_case: Option<u8>,
+    pub battery_single: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowInfo {
+    pub hwnd: u64,
+    pub title: String,
+    pub app_name: String,
+    pub exe_path: String,
+    pub minimized: bool,
+    pub active: bool,
+    pub icon_data_url: Option<String>,
+    pub preview_data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledApp {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub kind: String,
+    pub icon_data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    pub id: String,
+    pub kind: String, // "math" | "command" | "app" | "file" | "setting" | "web"
+    pub title: String,
+    pub subtitle: String,
+    pub action_label: String,
+    pub payload: String,
+    pub icon_data_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarEvent {
+    pub id: String,
+    pub title: String,
+    pub date: String, // YYYY-MM-DD
+    pub time: String, // HH:MM (24h) or empty for all-day
+    pub source: String, // "local" | "ics"
+    pub color: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodoItem {
+    pub id: String,
+    pub text: String,
+    pub done: bool,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StashItem {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub added_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteItem {
+    pub id: String,
+    pub text: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeatherData {
+    pub city: String,
+    pub temp_c: f32,
+    pub temp_f: f32,
+    pub feels_like_c: f32,
+    pub humidity: u8,
+    pub wind_kph: f32,
+    pub condition: String,
+    pub weather_code: u16,
+    pub sunrise: String,
+    pub sunset: String,
+    pub aqi: Option<u32>,
+    pub hourly: Vec<HourlyForecast>,
+    pub daily: Vec<DailyForecast>,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HourlyForecast {
+    pub label: String,
+    pub temp_c: f32,
+    pub temp_f: f32,
+    pub weather_code: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyForecast {
+    pub day: String,
+    pub min_c: f32,
+    pub max_c: f32,
+    pub weather_code: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeadlineItem {
+    pub title: String,
+    pub url: String,
+    pub source: String,
+    pub published: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WallpaperEntry {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub category: String,
+    pub kind: String, // "painting" | "photo" | "local"
+    pub resolution: String,
+    pub thumb_url: String,
+    pub full_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubSummary {
+    pub username: String,
+    pub commits_today: u32,
+    pub recent_days: Vec<u32>,
+    pub open_notifications: u32,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketQuote {
+    pub symbol: String,
+    pub name: String,
+    pub price: f64,
+    pub change_pct: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelOpenPayload {
+    pub panel: String,
+    pub widget_id: Option<String>,
+    pub anchor_x: Option<f64>,
+    pub anchor_width: Option<f64>,
+}

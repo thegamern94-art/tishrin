@@ -1,0 +1,154 @@
+@import "tailwindcss";
+
+:root {
+  --bg-base: #12100f;
+  --bg-pill: rgba(22, 18, 16, 0.78);
+  --bg-panel: rgba(18, 15, 13, 0.88);
+  --bg-card: rgba(255, 255, 255, 0.068);
+  --bg-card-hover: rgba(255, 255, 255, 0.115);
+  --edge: rgba(255, 255, 255, 0.11);
+  --edge-strong: rgba(201, 98, 60, 0.42);
+  --accent: #c9623c;
+  --accent-soft: rgba(201, 98, 60, 0.22);
+  --accent-ink: #fff5f0;
+  --glow: rgba(201, 98, 60, 0.20);
+  --ink: #f3f3f4;
+  --ink-2: rgba(243, 243, 244, 0.68);
+  --ink-3: rgba(243, 243, 244, 0.44);
+  --timer-accent: #f59e0b;
+  --success: #34d399;
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --ease-spring: cubic-bezier(0.32, 1.38, 0.45, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.oriel-pill {
+  background:
+    radial-gradient(120% 100% at 50% 0%, var(--glow), transparent 72%),
+    var(--bg-pill);
+  backdrop-filter: blur(28px) saturate(145%);
+  -webkit-backdrop-filter: blur(28px) saturate(145%);
+  border: 1px solid var(--edge);
+  box-shadow:
+    0 6px 24px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  transition:
+    background 0.45s var(--ease-out),
+    border-color 0.28s var(--ease-out),
+    box-shadow 0.28s var(--ease-out);
+}
+
+.oriel-pill:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.oriel-panel {
+  background:
+    radial-gradient(100% 60% at 50% 0%, var(--glow), transparent 65%),
+    var(--bg-panel);
+  backdrop-filter: blur(36px) saturate(150%);
+  -webkit-backdrop-filter: blur(36px) saturate(150%);
+  border: 1px solid var(--edge);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.oriel-card {
+  background: var(--bg-card);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 14px;
+  transition: background 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
+}
+
+.oriel-card-interactive:hover {
+  background: var(--bg-card-hover);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+/* Custom thin scrollbars inside panels */
+.oriel-scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+.oriel-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.oriel-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+.oriel-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* EQ animation for playing music in center pill */
+@keyframes eq-bounce {
+  0%, 100% { transform: scaleY(0.32); }
+  50% { transform: scaleY(1); }
+}
+.eq-bar {
+  transform-origin: bottom;
+  animation: eq-bounce 0.9s ease-in-out infinite;
+}
+
+/* Marquee scroll for long toast messages */
+@keyframes marquee-slide {
+  0%, 18% { transform: translateX(0); }
+  85%, 100% { transform: translateX(-35%); }
+}
+.marquee-text {
+  display: inline-block;
+  white-space: nowrap;
+  animation: marquee-slide 6s linear infinite alternate;
+}
+
+/* Gentle mascot idle float & leaf sway */
+@keyframes mascot-breathe {
+  0%, 100% { transform: translateY(0px) rotate(0deg) scale(1); }
+  50% { transform: translateY(-1.5px) rotate(-2deg) scale(1.03); }
+}
+@keyframes mascot-hop {
+  0%, 100% { transform: translateY(0px) rotate(0deg) scale(1); }
+  35% { transform: translateY(-4px) rotate(4deg) scale(1.09); }
+  70% { transform: translateY(-1px) rotate(-3deg) scale(1.02); }
+}
+@keyframes mascot-groove {
+  0%, 100% { transform: rotate(-4deg) translateY(0px); }
+  50% { transform: rotate(4deg) translateY(-1.5px); }
+}
+.mascot-breathe {
+  animation: mascot-breathe 3.6s ease-in-out infinite;
+}
+.mascot-hop {
+  animation: mascot-hop 0.55s var(--ease-spring) 1;
+}
+.mascot-groove {
+  animation: mascot-groove 0.95s ease-in-out infinite;
+}

@@ -1,0 +1,177 @@
+use crate::models::MediaState;
+
+#[cfg(windows)]
+pub fn get_media_state() -> MediaState {
+    use base64::{engine::general_purpose::STANDARD as B64, Engine};
+    use windows::Media::Control::{
+        GlobalSystemMediaTransportControlsSessionManager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus,
+    };
+    use windows::Storage::Streams::{DataReader, InputStreamOptions};
+
+    let empty = MediaState {
+        active: false,
+        title: String::new(),
+        artist: String::new(),
+        album: String::new(),
+        app_name: String::new(),
+        playing: false,
+        position_secs: 0.0,
+        duration_secs: 0.0,
+        cover_data_url: None,
+        lyric_line: None,
+        lyrics: Vec::new(),
+    };
+
+    let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
+        return empty;
+    };
+    let Ok(manager) = op.get() else {
+        return empty;
+    };
+    let Ok(session) = manager.GetCurrentSession() else {
+        return empty;
+    };
+
+    let app_name = session
+        .SourceAppUserModelId()
+        .map(|s| {
+            let raw = s.to_string();
+            raw.split('.').next().unwrap_or(&raw).to_string()
+        })
+        .unwrap_or_default();
+
+    let props = session
+        .TryGetMediaPropertiesAsync()
+        .ok()
+        .and_then(|p| p.get().ok());
+
+    let (title, artist, album, cover_data_url) = if let Some(p) = props {
+        let title = p.Title().map(|s| s.to_string()).unwrap_or_default();
+        let artist = p.Artist().map(|s| s.to_string()).unwrap_or_default();
+        let album = p.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
+        let cover = p.Thumbnail().ok().and_then(|thumb| {
+            let stream = thumb.OpenReadAsync().ok()?.get().ok()?;
+            let size = stream.Size().ok()? as usize;
+            if size == 0 || size > 4 * 1024 * 1024 {
+                return None;
+            }
+            let reader = DataReader::CreateDataReader(&stream).ok()?;
+            reader.SetInputStreamOptions(InputStreamOptions::ReadAhead).ok()?;
+            let loaded = reader.LoadAsync(size as u32).ok()?.get().ok()? as usize;
+            let mut buf = vec![0u8; loaded];
+            reader.ReadBytes(&mut buf).ok()?;
+            let mime = if buf.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+                "image/png"
+            } else {
+                "image/jpeg"
+            };
+            Some(format!("data:{mime};base64,{}", B64.encode(&buf)))
+        });
+        (title, artist, album, cover)
+    } else {
+        (String::new(), String::new(), String::new(), None)
+    };
+
+    let playing = session
+        .GetPlaybackInfo()
+        .ok()
+        .and_then(|i| i.PlaybackStatus().ok())
+        .map(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+        .unwrap_or(false);
+
+    let (position_secs, duration_secs) = session
+        .GetTimelineProperties()
+        .ok()
+        .map(|tl| {
+            let pos = tl.Position().map(|d| d.Duration as f64 / 10_000_000.0).unwrap_or(0.0);
+            let end = tl.EndTime().map(|d| d.Duration as f64 / 10_000_000.0).unwrap_or(0.0);
+            (pos.max(0.0), end.max(0.0))
+        })
+        .unwrap_or((0.0, 0.0));
+
+    MediaState {
+        active: !title.is_empty(),
+        title,
+        artist,
+        album,
+        app_name,
+        playing,
+        position_secs,
+        duration_secs,
+        cover_data_url,
+        lyric_line: None,
+        lyrics: Vec::new(),
+    }
+}
+
+#[cfg(not(windows))]
+pub fn get_media_state() -> MediaState {
+    MediaState {
+        active: false,
+        title: String::new(),
+        artist: String::new(),
+        album: String::new(),
+        app_name: String::new(),
+        playing: false,
+        position_secs: 0.0,
+        duration_secs: 0.0,
+        cover_data_url: None,
+        lyric_line: None,
+        lyrics: Vec::new(),
+    }
+}
+
+pub fn media_control(action: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .map_err(|e| e.to_string())?
+            .get()
+            .map_err(|e| e.to_string())?;
+        let session = manager.GetCurrentSession().map_err(|e| e.to_string())?;
+        match action {
+            "toggle" => {
+                let _ = session.TryTogglePlayPauseAsync().and_then(|o| o.get());
+            }
+            "play" => {
+                let _ = session.TryPlayAsync().and_then(|o| o.get());
+            }
+            "pause" => {
+                let _ = session.TryPauseAsync().and_then(|o| o.get());
+            }
+            "next" => {
+                let _ = session.TrySkipNextAsync().and_then(|o| o.get());
+            }
+            "prev" => {
+                let _ = session.TrySkipPreviousAsync().and_then(|o| o.get());
+            }
+            _ => return Err(format!("Unknown media action: {action}")),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = action;
+    }
+    Ok(())
+}
+
+pub fn media_seek(seconds: f64) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+        let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+            .map_err(|e| e.to_string())?
+            .get()
+            .map_err(|e| e.to_string())?;
+        let session = manager.GetCurrentSession().map_err(|e| e.to_string())?;
+        let ticks = (seconds.max(0.0) * 10_000_000.0) as i64;
+        let _ = session.TryChangePlaybackPositionAsync(ticks).and_then(|o| o.get());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = seconds;
+    }
+    Ok(())
+}

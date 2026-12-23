@@ -1,0 +1,793 @@
+pub mod bluetooth;
+pub mod calendar;
+pub mod config;
+pub mod db;
+pub mod media;
+pub mod models;
+pub mod notify;
+pub mod search;
+pub mod system;
+pub mod theme;
+pub mod weather;
+pub mod widgets;
+pub mod win32;
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{
+    menu::{MenuBuilder, MenuItemBuilder},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State,
+};
+
+use config::{load_config, save_config, AppConfig};
+use db::Database;
+use models::*;
+use search::engine::index_installed_apps;
+use system::telemetry::TelemetryService;
+
+pub struct AppState {
+    pub config: Mutex<AppConfig>,
+    pub db: Arc<Database>,
+    pub telemetry: Arc<TelemetryService>,
+    pub apps_cache: Mutex<Vec<InstalledApp>>,
+    pub theme_cache: Mutex<ThemePalette>,
+    pub last_wallpaper: Mutex<Option<String>>,
+    pub bar_hwnd: Mutex<Option<isize>>,
+}
+
+fn bar_height_px() -> i32 {
+    58
+}
+
+fn position_bar_window(app: &AppHandle, position: &str) {
+    let Some(bar) = app.get_webview_window("bar") else {
+        return;
+    };
+    let (sw, sh) = win32::taskbar::primary_screen_size();
+    let bh = bar_height_px();
+    let y = if position == "bottom" { sh - bh } else { 0 };
+    let _ = bar.set_size(PhysicalSize::new(sw as u32, bh as u32));
+    let _ = bar.set_position(PhysicalPosition::new(0, y));
+}
+
+#[tauri::command]
+fn get_config(state: State<'_, AppState>) -> AppConfig {
+    state.config.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn update_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: AppConfig,
+) -> Result<AppConfig, String> {
+    let prev_pos = state.config.lock().unwrap().bar_position.clone();
+    let prev_hide = state.config.lock().unwrap().hide_windows_taskbar;
+    let prev_autostart = state.config.lock().unwrap().auto_start;
+
+    save_config(&config)?;
+    win32::hotkeys::set_flags(config.intercept_win_key, config.intercept_alt_tab);
+
+    if config.hide_windows_taskbar != prev_hide {
+        if config.hide_windows_taskbar {
+            win32::taskbar::hide_windows_taskbar();
+        } else {
+            win32::taskbar::restore_windows_taskbar();
+        }
+    }
+    if config.bar_position != prev_pos {
+        position_bar_window(&app, &config.bar_position);
+        if let Some(hwnd) = *state.bar_hwnd.lock().unwrap() {
+            win32::taskbar::unregister_appbar(hwnd);
+            win32::taskbar::register_appbar(hwnd, &config.bar_position, bar_height_px());
+        }
+    }
+    if config.auto_start != prev_autostart {
+        let _ = win32::tray::set_autostart(config.auto_start);
+    }
+
+    *state.config.lock().unwrap() = config.clone();
+    let _ = app.emit("config:updated", &config);
+    Ok(config)
+}
+
+#[tauri::command]
+fn get_theme(state: State<'_, AppState>) -> ThemePalette {
+    state.theme_cache.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn get_telemetry(state: State<'_, AppState>) -> TelemetrySnapshot {
+    state.telemetry.snapshot()
+}
+
+#[tauri::command]
+fn get_controls() -> SystemControlsState {
+    system::controls::controls_state()
+}
+
+#[tauri::command]
+fn set_volume(percent: u8) -> Result<(), String> {
+    system::controls::set_volume(percent)
+}
+
+#[tauri::command]
+fn set_mute(muted: bool) -> Result<(), String> {
+    system::controls::set_mute(muted)
+}
+
+#[tauri::command]
+fn toggle_mic_mute() -> Result<bool, String> {
+    system::controls::toggle_mic_mute()
+}
+
+#[tauri::command]
+fn set_brightness(percent: u8) -> Result<(), String> {
+    system::controls::set_brightness(percent)
+}
+
+#[tauri::command]
+fn set_dark_mode(dark: bool) -> Result<(), String> {
+    system::controls::set_dark_mode(dark)
+}
+
+#[tauri::command]
+fn set_keep_awake(enabled: bool) {
+    system::controls::set_keep_awake(enabled);
+}
+
+#[tauri::command]
+fn set_dnd(enabled: bool) {
+    system::controls::set_dnd(enabled);
+}
+
+#[tauri::command]
+fn run_power_action(action: String) -> Result<(), String> {
+    win32::tray::power_action(&action)
+}
+
+#[tauri::command]
+fn launch_target(target: String) -> Result<(), String> {
+    win32::tray::launch_target(&target)
+}
+
+#[tauri::command]
+fn copy_text(text: String) -> Result<(), String> {
+    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    cb.set_text(text).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_media(state: State<'_, AppState>) -> Result<MediaState, String> {
+    let lyrics_enabled = state.config.lock().unwrap().lyrics_enabled;
+    let mut m = tokio::task::spawn_blocking(media::smtc::get_media_state)
+        .await
+        .map_err(|e| e.to_string())?;
+    if m.active && lyrics_enabled {
+        let lines = media::lyrics::fetch_synced_lyrics(&m.title, &m.artist).await;
+        m.lyric_line = media::lyrics::current_line(&lines, m.position_secs);
+        m.lyrics = lines;
+    }
+    Ok(m)
+}
+
+#[tauri::command]
+fn media_action(action: String) -> Result<(), String> {
+    media::smtc::media_control(&action)
+}
+
+#[tauri::command]
+fn media_seek(seconds: f64) -> Result<(), String> {
+    media::smtc::media_seek(seconds)
+}
+
+#[tauri::command]
+fn list_windows(include_previews: bool) -> Vec<WindowInfo> {
+    win32::windows::list_windows(include_previews)
+}
+
+#[tauri::command]
+fn activate_window(app: AppHandle, hwnd: u64) -> Result<(), String> {
+    if let Some(sw) = app.get_webview_window("switcher") {
+        let _ = sw.hide();
+    }
+    win32::windows::activate_window(hwnd)
+}
+
+#[tauri::command]
+fn close_window(hwnd: u64) -> Result<(), String> {
+    win32::windows::close_window(hwnd)
+}
+
+#[tauri::command]
+fn list_apps(state: State<'_, AppState>) -> Vec<InstalledApp> {
+    state.apps_cache.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn search(state: State<'_, AppState>, query: String) -> Vec<SearchResult> {
+    let apps = state.apps_cache.lock().unwrap().clone();
+    search::engine::run_search(&query, &apps)
+}
+
+#[tauri::command]
+fn list_events(state: State<'_, AppState>) -> Result<Vec<CalendarEvent>, String> {
+    state.db.list_events()
+}
+
+#[tauri::command]
+fn add_natural_event(
+    state: State<'_, AppState>,
+    input: String,
+    default_date: Option<String>,
+) -> Result<CalendarEvent, String> {
+    let ev = calendar::service::parse_natural_event(&input, default_date.as_deref())
+        .ok_or_else(|| "Could not understand that event — try 'Dentist Friday 3pm'".to_string())?;
+    state.db.add_event(ev)
+}
+
+#[tauri::command]
+fn delete_event(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_event(&id)
+}
+
+#[tauri::command]
+async fn sync_calendar_feeds(state: State<'_, AppState>) -> Result<Vec<CalendarEvent>, String> {
+    let feeds = state.config.lock().unwrap().calendar_feeds.clone();
+    let mut added = Vec::new();
+    for f in feeds.into_iter().filter(|f| f.enabled && !f.url.trim().is_empty()) {
+        let events = calendar::service::fetch_ics_feed(&f.url, &f.color).await;
+        for ev in events {
+            let _ = state.db.add_event(ev.clone());
+            added.push(ev);
+        }
+    }
+    Ok(added)
+}
+
+#[tauri::command]
+fn list_todos(state: State<'_, AppState>) -> Result<Vec<TodoItem>, String> {
+    state.db.list_todos()
+}
+
+#[tauri::command]
+fn add_todo(state: State<'_, AppState>, text: String) -> Result<TodoItem, String> {
+    state.db.add_todo(&text)
+}
+
+#[tauri::command]
+fn toggle_todo(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.toggle_todo(&id)
+}
+
+#[tauri::command]
+fn delete_todo(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_todo(&id)
+}
+
+#[tauri::command]
+fn list_stash(state: State<'_, AppState>) -> Result<Vec<StashItem>, String> {
+    state.db.list_stash()
+}
+
+#[tauri::command]
+fn add_stash_path(state: State<'_, AppState>, path: String) -> Result<StashItem, String> {
+    state.db.add_stash_path(&path)
+}
+
+#[tauri::command]
+fn remove_stash(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.remove_stash(&id)
+}
+
+#[tauri::command]
+fn clear_stash(state: State<'_, AppState>) -> Result<(), String> {
+    state.db.clear_stash()
+}
+
+#[tauri::command]
+fn list_notes(state: State<'_, AppState>) -> Result<Vec<NoteItem>, String> {
+    state.db.list_notes()
+}
+
+#[tauri::command]
+fn save_note(state: State<'_, AppState>, id: Option<String>, text: String) -> Result<NoteItem, String> {
+    state.db.save_note(id, &text)
+}
+
+#[tauri::command]
+fn delete_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_note(&id)
+}
+
+#[tauri::command]
+fn list_notifications(state: State<'_, AppState>) -> Result<Vec<NotificationItem>, String> {
+    state.db.list_notifications()
+}
+
+#[tauri::command]
+fn push_demo_notification(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    app_name: String,
+    title: String,
+    body: String,
+) -> Result<NotificationItem, String> {
+    let now = chrono::Utc::now().timestamp_millis();
+    let otp = notify::listener::extract_otp(&format!("{title} {body}"));
+    let item = NotificationItem {
+        id: uuid::Uuid::new_v4().to_string(),
+        app_name,
+        title,
+        body,
+        timestamp_ms: now,
+        otp_expires_ms: otp.as_ref().map(|_| now + 120_000),
+        otp_code: otp,
+    };
+    state.db.record_notification(&item)?;
+    let _ = app.emit("notification:new", &item);
+    Ok(item)
+}
+
+#[tauri::command]
+async fn get_weather(city: String) -> Result<WeatherData, String> {
+    weather::open_meteo::fetch_weather(&city).await
+}
+
+#[tauri::command]
+fn get_bluetooth_devices() -> Vec<BluetoothDevice> {
+    bluetooth::devices::list_bluetooth_devices()
+}
+
+#[tauri::command]
+fn list_wallpapers() -> Vec<WallpaperEntry> {
+    widgets::service::curated_wallpapers()
+}
+
+#[tauri::command]
+async fn apply_wallpaper(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    url: String,
+) -> Result<ThemePalette, String> {
+    let prev = theme::palette::get_active_wallpaper_path();
+    let dest = if std::path::Path::new(&url).exists() {
+        std::path::PathBuf::from(&url)
+    } else {
+        widgets::service::download_wallpaper(&id, &url).await?
+    };
+    let dest_str = dest.to_string_lossy().to_string();
+    theme::palette::set_windows_wallpaper(&dest_str)?;
+
+    let palette = theme::palette::extract_palette_from_path(&dest_str);
+    {
+        let mut cfg = state.config.lock().unwrap();
+        if let Some(p) = prev {
+            if p != dest_str {
+                cfg.previous_wallpaper = Some(p);
+                let _ = save_config(&cfg);
+            }
+        }
+    }
+    *state.last_wallpaper.lock().unwrap() = Some(dest_str);
+    *state.theme_cache.lock().unwrap() = palette.clone();
+    let _ = app.emit("theme:updated", &palette);
+    Ok(palette)
+}
+
+#[tauri::command]
+fn restore_previous_wallpaper(app: AppHandle, state: State<'_, AppState>) -> Result<ThemePalette, String> {
+    let prev = state
+        .config
+        .lock()
+        .unwrap()
+        .previous_wallpaper
+        .clone()
+        .ok_or_else(|| "No previous wallpaper recorded".to_string())?;
+    theme::palette::set_windows_wallpaper(&prev)?;
+    let palette = theme::palette::extract_palette_from_path(&prev);
+    *state.last_wallpaper.lock().unwrap() = Some(prev);
+    *state.theme_cache.lock().unwrap() = palette.clone();
+    let _ = app.emit("theme:updated", &palette);
+    Ok(palette)
+}
+
+#[tauri::command]
+async fn get_headlines(source: String, custom_url: String) -> Vec<HeadlineItem> {
+    widgets::service::fetch_headlines(&source, &custom_url).await
+}
+
+#[tauri::command]
+async fn get_github_summary(state: State<'_, AppState>) -> Result<GithubSummary, String> {
+    let (user, tok) = {
+        let cfg = state.config.lock().unwrap();
+        (cfg.github_username.clone(), cfg.api_keys.get("github").cloned())
+    };
+    Ok(widgets::service::fetch_github_summary(&user, tok.as_deref()).await)
+}
+
+#[tauri::command]
+async fn get_crypto_quotes() -> Vec<MarketQuote> {
+    widgets::service::fetch_crypto_quotes().await
+}
+
+#[tauri::command]
+fn open_panel(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    panel: String,
+    widget_id: Option<String>,
+    anchor_x: Option<f64>,
+    anchor_width: Option<f64>,
+) {
+    let Some(win) = app.get_webview_window("panel") else {
+        return;
+    };
+    let (sw, sh) = win32::taskbar::primary_screen_size();
+    let bar_pos = state.config.lock().unwrap().bar_position.clone();
+    let (pw, ph): (i32, i32) = match panel.as_str() {
+        "wallpaper" => (600, 470),
+        "search" | "all_apps" => (560, 460),
+        "settings" => (680, 560),
+        "calendar" => (390, 540),
+        "quick_settings" => (370, 470),
+        "home" => (410, 620),
+        _ => (380, 420),
+    };
+    let center_x = anchor_x
+        .map(|ax| ax + anchor_width.unwrap_or(0.0) / 2.0)
+        .unwrap_or(sw as f64 / 2.0);
+    let x = ((center_x - pw as f64 / 2.0).round() as i32)
+        .clamp(12, (sw - pw - 12).max(12));
+    let y = if bar_pos == "bottom" {
+        sh - bar_height_px() - ph - 8
+    } else {
+        bar_height_px() + 6
+    };
+
+    let _ = win.set_size(PhysicalSize::new(pw as u32, ph as u32));
+    let _ = win.set_position(PhysicalPosition::new(x, y));
+    let _ = win.show();
+    let _ = win.set_focus();
+    let _ = app.emit(
+        "panel:open",
+        PanelOpenPayload {
+            panel,
+            widget_id,
+            anchor_x,
+            anchor_width,
+        },
+    );
+}
+
+#[tauri::command]
+fn close_panel(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("panel") {
+        let _ = win.hide();
+    }
+}
+
+#[tauri::command]
+fn set_bar_click_through(_app: AppHandle, _ignore: bool) {
+    // Bar reserves its own edge strip via SHAppBarMessage; keeping cursor events enabled
+    // ensures hover, drag-drop stash, and pill clicks remain responsive on Windows WebView2.
+}
+
+#[tauri::command]
+fn toggle_switcher(app: AppHandle, show: bool) {
+    let Some(win) = app.get_webview_window("switcher") else {
+        return;
+    };
+    if show {
+        let (sw, sh) = win32::taskbar::primary_screen_size();
+        let w = (sw - 120).clamp(560, 1180);
+        let h = 320;
+        let _ = win.set_size(PhysicalSize::new(w as u32, h as u32));
+        let _ = win.set_position(PhysicalPosition::new((sw - w) / 2, (sh - h) / 2));
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = app.emit("switcher:refresh", ());
+    } else {
+        let _ = win.hide();
+    }
+}
+
+#[tauri::command]
+fn trigger_timer(app: AppHandle, seconds: u64, label: Option<String>) {
+    let _ = app.emit(
+        "pill:timer",
+        serde_json::json!({ "seconds": seconds, "label": label.unwrap_or_else(|| "Timer".into()) }),
+    );
+}
+
+#[tauri::command]
+fn restore_taskbar() {
+    win32::taskbar::restore_windows_taskbar();
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle, state: State<'_, AppState>) {
+    if let Some(hwnd) = *state.bar_hwnd.lock().unwrap() {
+        win32::taskbar::unregister_appbar(hwnd);
+    }
+    win32::taskbar::restore_windows_taskbar();
+    app.exit(0);
+}
+
+fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<TelemetryService>) {
+    // 1. Telemetry loop (1.5s)
+    let app_t = app.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(1500));
+        loop {
+            tick.tick().await;
+            let snap = telemetry.snapshot();
+            let _ = app_t.emit("telemetry:updated", &snap);
+        }
+    });
+
+    // 2. Wallpaper change watcher (4s)
+    let app_w = app.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(4));
+        loop {
+            tick.tick().await;
+            let current = theme::palette::get_active_wallpaper_path();
+            let state = app_w.state::<AppState>();
+            let changed = {
+                let last = state.last_wallpaper.lock().unwrap();
+                *last != current
+            };
+            if changed {
+                if let Some(ref p) = current {
+                    let pal = theme::palette::extract_palette_from_path(p);
+                    *state.last_wallpaper.lock().unwrap() = Some(p.clone());
+                    *state.theme_cache.lock().unwrap() = pal.clone();
+                    let _ = app_w.emit("theme:updated", &pal);
+                }
+            }
+        }
+    });
+
+    // 3. Notifications + OTP + Upcoming Meeting watcher (3s)
+    let app_n = app.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(3));
+        loop {
+            tick.tick().await;
+            let otp_enabled = app_n
+                .state::<AppState>()
+                .config
+                .lock()
+                .unwrap()
+                .otp_extraction_enabled;
+            let fresh = tokio::task::spawn_blocking(move || {
+                notify::listener::poll_windows_notifications(otp_enabled)
+            })
+            .await
+            .unwrap_or_default();
+            for item in fresh {
+                let _ = db.record_notification(&item);
+                let _ = app_n.emit("notification:new", &item);
+            }
+            if let Ok(events) = db.list_events() {
+                if let Some((ev, mins)) = calendar::service::next_upcoming_meeting(&events) {
+                    let _ = app_n.emit(
+                        "pill:meeting",
+                        serde_json::json!({ "event": ev, "minutesAway": mins }),
+                    );
+                }
+            }
+        }
+    });
+
+    // 4. SMTC Media + synced lyrics loop (2s)
+    let app_m = app.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(2));
+        loop {
+            tick.tick().await;
+            let lyrics_enabled = app_m
+                .state::<AppState>()
+                .config
+                .lock()
+                .unwrap()
+                .lyrics_enabled;
+            if let Ok(mut m) = tokio::task::spawn_blocking(media::smtc::get_media_state).await {
+                if m.active && lyrics_enabled {
+                    let lines = media::lyrics::fetch_synced_lyrics(&m.title, &m.artist).await;
+                    m.lyric_line = media::lyrics::current_line(&lines, m.position_secs);
+                    m.lyrics = lines;
+                }
+                let _ = app_m.emit("media:updated", &m);
+            }
+        }
+    });
+}
+
+fn setup_tray(app: &AppHandle) -> Result<(), String> {
+    let settings_item = MenuItemBuilder::with_id("settings", "Settings").build(app).map_err(|e| e.to_string())?;
+    let restore_item = MenuItemBuilder::with_id("restore", "Restore Windows Taskbar").build(app).map_err(|e| e.to_string())?;
+    let quit_item = MenuItemBuilder::with_id("quit", "Quit Tishrīn").build(app).map_err(|e| e.to_string())?;
+
+    let menu = MenuBuilder::new(app)
+        .item(&settings_item)
+        .item(&restore_item)
+        .separator()
+        .item(&quit_item)
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let icon = app.default_window_icon().cloned();
+    let mut builder = TrayIconBuilder::new().menu(&menu).tooltip("Tishrīn (تِشْرِين)");
+    if let Some(ic) = icon {
+        builder = builder.icon(ic);
+    }
+
+    builder
+        .on_menu_event(|app, ev| match ev.id().as_ref() {
+            "settings" => {
+                let state = app.state::<AppState>();
+                open_panel(app.clone(), state, "settings".into(), None, None, None);
+            }
+            "restore" => {
+                win32::taskbar::restore_windows_taskbar();
+            }
+            "quit" => {
+                let state = app.state::<AppState>();
+                if let Some(hwnd) = *state.bar_hwnd.lock().unwrap() {
+                    win32::taskbar::unregister_appbar(hwnd);
+                }
+                win32::taskbar::restore_windows_taskbar();
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let app = tray.app_handle();
+                let state = app.state::<AppState>();
+                open_panel(app.clone(), state, "home".into(), None, None, None);
+            }
+        })
+        .build(app)
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+pub fn run() {
+    if std::env::args().any(|a| a == "--restore-taskbar") {
+        win32::taskbar::restore_windows_taskbar();
+        return;
+    }
+
+    win32::taskbar::install_panic_restore_hook();
+
+    let cfg = load_config();
+    let db = Arc::new(Database::open().expect("Failed to open Tishrin database"));
+    let telemetry = Arc::new(TelemetryService::new());
+    let initial_wp = theme::palette::get_active_wallpaper_path();
+    let initial_theme = initial_wp
+        .as_deref()
+        .map(theme::palette::extract_palette_from_path)
+        .unwrap_or_default();
+    let initial_apps = index_installed_apps();
+
+    let state = AppState {
+        config: Mutex::new(cfg.clone()),
+        db: db.clone(),
+        telemetry: telemetry.clone(),
+        apps_cache: Mutex::new(initial_apps),
+        theme_cache: Mutex::new(initial_theme),
+        last_wallpaper: Mutex::new(initial_wp),
+        bar_hwnd: Mutex::new(None),
+    };
+
+    let app = tauri::Builder::default()
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            update_config,
+            get_theme,
+            get_telemetry,
+            get_controls,
+            set_volume,
+            set_mute,
+            toggle_mic_mute,
+            set_brightness,
+            set_dark_mode,
+            set_keep_awake,
+            set_dnd,
+            run_power_action,
+            launch_target,
+            copy_text,
+            get_media,
+            media_action,
+            media_seek,
+            list_windows,
+            activate_window,
+            close_window,
+            list_apps,
+            search,
+            list_events,
+            add_natural_event,
+            delete_event,
+            sync_calendar_feeds,
+            list_todos,
+            add_todo,
+            toggle_todo,
+            delete_todo,
+            list_stash,
+            add_stash_path,
+            remove_stash,
+            clear_stash,
+            list_notes,
+            save_note,
+            delete_note,
+            list_notifications,
+            push_demo_notification,
+            get_weather,
+            get_bluetooth_devices,
+            list_wallpapers,
+            apply_wallpaper,
+            restore_previous_wallpaper,
+            get_headlines,
+            get_github_summary,
+            get_crypto_quotes,
+            open_panel,
+            close_panel,
+            set_bar_click_through,
+            toggle_switcher,
+            trigger_timer,
+            restore_taskbar,
+            quit_app,
+        ])
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let cfg_snap = handle.state::<AppState>().config.lock().unwrap().clone();
+
+            position_bar_window(&handle, &cfg_snap.bar_position);
+            if let Some(bar) = handle.get_webview_window("bar") {
+                #[cfg(windows)]
+                if let Ok(hwnd) = bar.hwnd() {
+                    let raw = hwnd.0 as isize;
+                    *handle.state::<AppState>().bar_hwnd.lock().unwrap() = Some(raw);
+                    win32::taskbar::register_appbar(raw, &cfg_snap.bar_position, bar_height_px());
+                }
+            }
+
+            if cfg_snap.hide_windows_taskbar {
+                win32::taskbar::hide_windows_taskbar();
+            }
+
+            let _ = setup_tray(&handle);
+            win32::hotkeys::start_keyboard_hook(
+                handle.clone(),
+                cfg_snap.intercept_win_key,
+                cfg_snap.intercept_alt_tab,
+            );
+            spawn_background_loops(handle, db.clone(), telemetry.clone());
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building Tishrīn");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                if let Some(hwnd) = *state.bar_hwnd.lock().unwrap() {
+                    win32::taskbar::unregister_appbar(hwnd);
+                }
+            }
+            win32::taskbar::restore_windows_taskbar();
+        }
+    });
+}
