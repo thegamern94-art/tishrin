@@ -2,6 +2,7 @@ pub mod bluetooth;
 pub mod calendar;
 pub mod config;
 pub mod db;
+pub mod explorer;
 pub mod media;
 pub mod models;
 pub mod notify;
@@ -590,6 +591,82 @@ fn trigger_timer(app: AppHandle, seconds: u64, label: Option<String>) {
 }
 
 #[tauri::command]
+async fn test_connector(
+    provider: String,
+    api_key: String,
+) -> Result<widgets::connectors::ConnectorTestResult, String> {
+    Ok(widgets::connectors::test_connector(&provider, &api_key).await)
+}
+
+#[tauri::command]
+fn open_explorer(app: AppHandle, path: Option<String>) {
+    if let Some(win) = app.get_webview_window("explorer") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        if let Some(p) = path {
+            let _ = app.emit("explorer:navigate", p);
+        }
+    }
+}
+
+#[tauri::command]
+fn close_explorer(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("explorer") {
+        let _ = win.hide();
+    }
+}
+
+#[tauri::command]
+fn explorer_home_info() -> explorer::service::ExplorerHomeInfo {
+    explorer::service::home_info()
+}
+
+#[tauri::command]
+fn explorer_list_dir(path: String, show_hidden: bool) -> Result<Vec<explorer::service::ExplorerEntry>, String> {
+    explorer::service::list_dir(&path, show_hidden)
+}
+
+#[tauri::command]
+fn explorer_search(root: String, query: String) -> Vec<explorer::service::ExplorerEntry> {
+    explorer::service::search_dir(&root, &query, 150)
+}
+
+#[tauri::command]
+fn explorer_preview(path: String) -> Result<explorer::service::ExplorerPreview, String> {
+    explorer::service::preview_file(&path)
+}
+
+#[tauri::command]
+fn explorer_create_folder(parent: String, name: String) -> Result<String, String> {
+    explorer::service::create_folder(&parent, &name)
+}
+
+#[tauri::command]
+fn explorer_rename(path: String, new_name: String) -> Result<String, String> {
+    explorer::service::rename_entry(&path, &new_name)
+}
+
+#[tauri::command]
+fn explorer_copy_item(src: String, dest_dir: String) -> Result<String, String> {
+    explorer::service::copy_entry(&src, &dest_dir)
+}
+
+#[tauri::command]
+fn explorer_move_item(src: String, dest_dir: String) -> Result<String, String> {
+    explorer::service::move_entry(&src, &dest_dir)
+}
+
+#[tauri::command]
+fn explorer_delete_to_trash(path: String) -> Result<(), String> {
+    explorer::service::delete_to_trash(&path)
+}
+
+#[tauri::command]
+fn explorer_open_terminal(path: String) -> Result<(), String> {
+    explorer::service::open_terminal_at(&path)
+}
+
+#[tauri::command]
 fn restore_taskbar() {
     win32::taskbar::restore_windows_taskbar();
 }
@@ -844,6 +921,19 @@ pub fn run() {
             set_bar_click_through,
             toggle_switcher,
             trigger_timer,
+            test_connector,
+            open_explorer,
+            close_explorer,
+            explorer_home_info,
+            explorer_list_dir,
+            explorer_search,
+            explorer_preview,
+            explorer_create_folder,
+            explorer_rename,
+            explorer_copy_item,
+            explorer_move_item,
+            explorer_delete_to_trash,
+            explorer_open_terminal,
             restore_taskbar,
             quit_app,
         ])

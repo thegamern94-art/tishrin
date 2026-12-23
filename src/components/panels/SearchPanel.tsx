@@ -97,6 +97,11 @@ export function SearchPanel({
         onNavigate(val);
         return;
       }
+      if (prefix === 'app' && val === 'explorer') {
+        api.openExplorer();
+        api.closePanel();
+        return;
+      }
     }
     await api.launchTarget(res.payload).catch(() => {});
     api.closePanel();

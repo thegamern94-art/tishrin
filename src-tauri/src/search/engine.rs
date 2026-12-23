@@ -283,6 +283,8 @@ pub fn parse_command(input: &str) -> Option<SearchResult> {
         ("wallpaper", "Open Wallpaper picker", "Tishrīn", "open", "panel:wallpaper"),
         ("calendar", "Open Calendar", "Tishrīn", "open", "panel:calendar"),
         ("settings", "Open Tishrīn Settings", "Tishrīn", "open", "panel:settings"),
+        ("explorer", "Open Tishrīn Explorer", "Tishrīn", "open", "app:explorer"),
+        ("files", "Open Tishrīn Explorer", "Tishrīn", "open", "app:explorer"),
         ("quick", "Open Quick Controls", "Tishrīn", "open", "panel:quick_settings"),
         ("stash", "Open File Stash", "Tishrīn", "open", "panel:home"),
         ("desktop", "Show Desktop", "System", "toggle", "power:desktop"),

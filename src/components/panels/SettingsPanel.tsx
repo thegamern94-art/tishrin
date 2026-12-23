@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
+  Check,
   ExternalLink,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  Loader2,
   Power,
   RotateCcw,
   Sparkles,
@@ -10,7 +15,36 @@ import { api } from '../../lib/tauri';
 import { WIDGET_CATALOG, WIDGET_CATEGORIES } from '../../lib/widgets';
 import { TishrinMascot } from '../TishrinMascot';
 
-type Tab = 'general' | 'widgets' | 'integrations' | 'about';
+type Tab = 'general' | 'widgets' | 'connectors' | 'about';
+
+const CONNECTORS: Array<{
+  id: string;
+  name: string;
+  group: string;
+  hint: string;
+  keyUrl: string;
+}> = [
+  { id: 'github', name: 'GitHub', group: 'Developer', hint: 'Fine-grained PAT (read-only)', keyUrl: 'https://github.com/settings/tokens' },
+  { id: 'stripe', name: 'Stripe', group: 'Finance', hint: 'Restricted read-only key (rk_live_...)', keyUrl: 'https://dashboard.stripe.com/apikeys' },
+  { id: 'polar', name: 'Polar', group: 'Finance', hint: 'Organization access token', keyUrl: 'https://polar.sh/dashboard' },
+  { id: 'lemonsqueezy', name: 'Lemon Squeezy', group: 'Finance', hint: 'API key (read-only)', keyUrl: 'https://app.lemonsqueezy.com/settings/api' },
+  { id: 'paddle', name: 'Paddle', group: 'Finance', hint: 'Read-only API key', keyUrl: 'https://vendors.paddle.com' },
+  { id: 'gumroad', name: 'Gumroad', group: 'Finance', hint: 'Access token', keyUrl: 'https://app.gumroad.com/settings/advanced' },
+  { id: 'dodo', name: 'Dodo Payments', group: 'Finance', hint: 'API key', keyUrl: 'https://app.dodopayments.com' },
+  { id: 'shopify', name: 'Shopify', group: 'Finance', hint: 'Admin API read token', keyUrl: 'https://admin.shopify.com' },
+  { id: 'linear', name: 'Linear', group: 'Developer', hint: 'Personal API key', keyUrl: 'https://linear.app/settings/api' },
+  { id: 'supabase', name: 'Supabase', group: 'Developer', hint: 'Access token', keyUrl: 'https://supabase.com/dashboard/account/tokens' },
+  { id: 'resend', name: 'Resend', group: 'Developer', hint: 'Read-only API key', keyUrl: 'https://resend.com/api-keys' },
+  { id: 'dub', name: 'Dub', group: 'Analytics', hint: 'Workspace API key', keyUrl: 'https://app.dub.co/settings/tokens' },
+  { id: 'plausible', name: 'Plausible', group: 'Analytics', hint: 'Stats API key', keyUrl: 'https://plausible.io/settings' },
+  { id: 'datafast', name: 'DataFast', group: 'Analytics', hint: 'API key', keyUrl: 'https://datafa.st' },
+  { id: 'anthropic', name: 'Claude / Anthropic', group: 'AI', hint: 'API key', keyUrl: 'https://console.anthropic.com/settings/keys' },
+  { id: 'openai', name: 'OpenAI / Codex', group: 'AI', hint: 'API key', keyUrl: 'https://platform.openai.com/api-keys' },
+  { id: 'deepseek', name: 'DeepSeek', group: 'AI', hint: 'API key for balance check', keyUrl: 'https://platform.deepseek.com/api_keys' },
+  { id: 'gemini', name: 'Gemini', group: 'AI', hint: 'Google AI Studio key', keyUrl: 'https://aistudio.google.com/apikey' },
+  { id: 'xai', name: 'Grok / xAI', group: 'AI', hint: 'xAI API key', keyUrl: 'https://console.x.ai' },
+  { id: 'cursor', name: 'Cursor', group: 'AI', hint: 'API / Usage token', keyUrl: 'https://www.cursor.com/settings' },
+];
 
 export function SettingsPanel({
   config,
@@ -23,6 +57,8 @@ export function SettingsPanel({
   const [draft, setDraft] = useState<AppConfig | null>(config);
   const [widgetCat, setWidgetCat] = useState<WidgetCategory>('System');
   const [savedToast, setSavedToast] = useState('');
+  const [revealMap, setRevealMap] = useState<Record<string, boolean>>({});
+  const [testState, setTestState] = useState<Record<string, { loading?: boolean; ok?: boolean; msg?: string }>>({});
 
   useEffect(() => {
     if (config) setDraft(config);
@@ -47,6 +83,25 @@ export function SettingsPanel({
     commit({ ...draft, [key]: nextList });
   };
 
+  const setApiKey = (provider: string, value: string) => {
+    setDraft({
+      ...draft,
+      apiKeys: { ...draft.apiKeys, [provider]: value },
+    });
+  };
+
+  const handleTestConnector = async (provider: string) => {
+    const key = draft.apiKeys[provider] || '';
+    await commit(draft);
+    setTestState((s) => ({ ...s, [provider]: { loading: true } }));
+    try {
+      const res = await api.testConnector(provider, key);
+      setTestState((s) => ({ ...s, [provider]: { loading: false, ok: res.ok, msg: res.message } }));
+    } catch (e) {
+      setTestState((s) => ({ ...s, [provider]: { loading: false, ok: false, msg: String(e) } }));
+    }
+  };
+
   return (
     <div className="flex flex-col h-full">
       {/* Header Tabs */}
@@ -56,7 +111,7 @@ export function SettingsPanel({
           <span className="text-[14.5px] font-medium text-white">Tishrīn Settings</span>
         </div>
         <div className="flex items-center gap-1">
-          {(['general', 'widgets', 'integrations', 'about'] as Tab[]).map((t) => (
+          {(['general', 'widgets', 'connectors', 'about'] as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -98,15 +153,32 @@ export function SettingsPanel({
               </div>
             </div>
 
+            <button
+              onClick={() => {
+                api.openExplorer();
+                api.closePanel();
+              }}
+              className="oriel-card oriel-card-interactive px-3.5 py-2.5 flex items-center justify-between cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 text-left">
+                <FolderOpen size={16} className="text-[var(--accent)]" />
+                <div>
+                  <div className="text-[12.5px] font-medium text-white">Open Tishrīn Explorer</div>
+                  <div className="text-[11px] text-[var(--ink-3)]">Multi-tab liquid-glass file manager (WinRust-inspired)</div>
+                </div>
+              </div>
+              <span className="text-[11.5px] text-white">Open →</span>
+            </button>
+
             <ToggleRow
               title="Hide Windows 11 taskbar"
-              subtitle="Safely restored whenever Tishrīn exits or restarts"
+              subtitle="Reclaims bottom space & restores cleanly on exit"
               checked={draft.hideWindowsTaskbar}
               onChange={(v) => commit({ ...draft, hideWindowsTaskbar: v })}
             />
             <ToggleRow
               title="Intercept Win key for Start Search"
-              subtitle="Single tap opens Tishrīn; Win+R / Win+D still work normally"
+              subtitle="Single tap opens Tishrīn; Win+R / Win+D work normally"
               checked={draft.interceptWinKey}
               onChange={(v) => commit({ ...draft, interceptWinKey: v })}
             />
@@ -124,7 +196,7 @@ export function SettingsPanel({
             />
             <ToggleRow
               title="Animated Tishrīn mascot"
-              subtitle="Smiling leaf companion with blinks, winks & music groove"
+              subtitle="Blinks, winks, chuckles & grooves inside the middle notch"
               checked={draft.mascotEnabled}
               onChange={(v) => commit({ ...draft, mascotEnabled: v })}
             />
@@ -200,7 +272,12 @@ export function SettingsPanel({
                     <div className="flex items-center gap-1.5">
                       {w.pinnable && (
                         <button
-                          onClick={() => toggleBarWidget(w.category === 'Clocks' || w.id === 'wallpaper' || w.id === 'github' ? 'right' : 'left', w.id)}
+                          onClick={() =>
+                            toggleBarWidget(
+                              w.category === 'Clocks' || w.id === 'wallpaper' || w.id === 'github' ? 'right' : 'left',
+                              w.id,
+                            )
+                          }
                           className="px-2.5 py-1 rounded-full text-[10.5px] font-medium cursor-pointer"
                           style={{
                             background: pinnedLeft || pinnedRight ? 'var(--accent)' : 'rgba(255,255,255,0.09)',
@@ -226,36 +303,99 @@ export function SettingsPanel({
           </div>
         )}
 
-        {tab === 'integrations' && (
-          <div className="flex flex-col gap-3">
-            <label className="oriel-card p-3.5 flex flex-col gap-1.5">
-              <span className="text-[12px] font-medium text-white">GitHub username</span>
-              <input
-                value={draft.githubUsername}
-                onChange={(e) => setDraft({ ...draft, githubUsername: e.target.value })}
-                onBlur={() => commit(draft)}
-                placeholder="e.g. octocat"
-                className="bg-white/6 rounded-lg px-2.5 py-1.5 text-[12.5px] text-white outline-none"
-              />
-            </label>
-            <label className="oriel-card p-3.5 flex flex-col gap-1.5">
-              <span className="text-[12px] font-medium text-white">Custom RSS feed URL</span>
-              <input
-                value={draft.customRssUrl}
-                onChange={(e) => setDraft({ ...draft, customRssUrl: e.target.value })}
-                onBlur={() => commit(draft)}
-                placeholder="https://example.com/feed.xml"
-                className="bg-white/6 rounded-lg px-2.5 py-1.5 text-[12.5px] text-white outline-none"
-              />
-            </label>
+        {tab === 'connectors' && (
+          <div className="flex flex-col gap-2.5">
+            <div className="text-[11.5px] text-[var(--ink-2)] leading-relaxed px-0.5">
+              Connect read-only API keys locally in <code className="text-white/80">%APPDATA%\Tishrin\config.json</code>.
+              Keys never leave your PC except to authenticate directly with the service you test.
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="oriel-card p-3 flex flex-col gap-1">
+                <span className="text-[11px] text-[var(--ink-3)]">GitHub username</span>
+                <input
+                  value={draft.githubUsername}
+                  onChange={(e) => setDraft({ ...draft, githubUsername: e.target.value })}
+                  onBlur={() => commit(draft)}
+                  placeholder="octocat"
+                  className="bg-white/6 rounded-lg px-2.5 py-1.5 text-[12px] text-white outline-none"
+                />
+              </label>
+              <label className="oriel-card p-3 flex flex-col gap-1">
+                <span className="text-[11px] text-[var(--ink-3)]">Custom RSS URL</span>
+                <input
+                  value={draft.customRssUrl}
+                  onChange={(e) => setDraft({ ...draft, customRssUrl: e.target.value })}
+                  onBlur={() => commit(draft)}
+                  placeholder="https://example.com/feed.xml"
+                  className="bg-white/6 rounded-lg px-2.5 py-1.5 text-[12px] text-white outline-none"
+                />
+              </label>
+            </div>
+
+            {CONNECTORS.map((c) => {
+              const val = draft.apiKeys[c.id] || '';
+              const revealed = Boolean(revealMap[c.id]);
+              const ts = testState[c.id];
+              return (
+                <div key={c.id} className="oriel-card p-3 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="text-[12.5px] font-medium text-white">{c.name}</span>
+                      <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-white/8 text-[var(--ink-3)]">
+                        {c.group}
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => api.launchTarget(c.keyUrl)}
+                      className="text-[10.5px] text-[var(--accent)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      Get key <ExternalLink size={10} />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex-1 flex items-center bg-white/6 rounded-lg px-2.5 py-1.5 gap-1.5">
+                      <input
+                        type={revealed ? 'text' : 'password'}
+                        value={val}
+                        onChange={(e) => setApiKey(c.id, e.target.value)}
+                        onBlur={() => commit(draft)}
+                        placeholder={c.hint}
+                        className="flex-1 bg-transparent text-[11.5px] font-mono text-white placeholder:text-[var(--ink-3)] outline-none"
+                      />
+                      <button
+                        onClick={() => setRevealMap((m) => ({ ...m, [c.id]: !m[c.id] }))}
+                        className="text-[var(--ink-3)] hover:text-white cursor-pointer"
+                      >
+                        {revealed ? <EyeOff size={12} /> : <Eye size={12} />}
+                      </button>
+                    </div>
+                    <button
+                      onClick={() => handleTestConnector(c.id)}
+                      disabled={ts?.loading}
+                      className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/18 text-[11px] font-medium text-white inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      {ts?.loading ? <Loader2 size={11} className="animate-spin" /> : null}
+                      Test
+                    </button>
+                  </div>
+                  {ts?.msg && (
+                    <div className={`text-[10.5px] flex items-center gap-1 ${ts.ok ? 'text-emerald-400' : 'text-rose-300'}`}>
+                      {ts.ok && <Check size={11} />}
+                      {ts.msg}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
             <div className="oriel-card p-3.5 flex flex-col gap-1">
               <div className="flex items-center gap-2 text-[12.5px] font-medium text-white">
                 <Sparkles size={14} className="text-[var(--accent)]" />
                 Coming in Tishrīn 2.0: Freefall Agent
               </div>
               <p className="text-[11px] text-[var(--ink-2)] leading-relaxed">
-                Voice + screen automation powered by open-source Freefall, integrated directly as a
-                Dynamic Pill mode and bar widget using your preferred AI model.
+                Voice + screen agent powered by open-source Freefall, using the API keys you configure right here.
               </p>
             </div>
           </div>
@@ -263,15 +403,15 @@ export function SettingsPanel({
 
         {tab === 'about' && (
           <div className="flex flex-col items-center text-center gap-4 py-6">
-            <TishrinMascot size={92} mood="happy" />
+            <TishrinMascot size={92} mood="happy" lively={true} />
             <div>
               <h2 className="text-[22px] font-medium text-white tracking-tight">Tishrīn · تِشْرِين</h2>
               <p className="text-[12.5px] text-[var(--ink-2)] mt-1">
                 Version 1.0.0 · Free &amp; Open Source (MIT License)
               </p>
               <p className="text-[11.5px] text-[var(--ink-3)] max-w-[400px] mt-2 leading-relaxed">
-                A calm, wallpaper-reactive floating taskbar, Dynamic Pill, Start search, Alt+Tab
-                switcher, and widget suite built for Windows 11. Zero paywalls, zero telemetry, zero accounts.
+                Floating pill taskbar, Dynamic Pill, Start search, Alt+Tab switcher, 2FA Authenticator,
+                live wallpapers, 115 widgets, and Tishrīn Explorer for Windows 11. Zero paywalls, zero telemetry.
               </p>
             </div>
             <div className="flex items-center gap-2 pt-2">

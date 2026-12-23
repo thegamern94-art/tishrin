@@ -107,6 +107,61 @@ export const api = {
   setBarClickThrough: (ignore: boolean) => safeInvoke<void>('set_bar_click_through', { ignore }),
   toggleSwitcher: (show: boolean) => safeInvoke<void>('toggle_switcher', { show }),
   triggerTimer: (seconds: number, label?: string) => safeInvoke<void>('trigger_timer', { seconds, label }),
+  testConnector: (provider: string, apiKey: string) =>
+    safeInvoke<{ ok: boolean; status: number; message: string }>('test_connector', { provider, apiKey }),
+  openExplorer: (path?: string) => safeInvoke<void>('open_explorer', { path }),
+  closeExplorer: () => safeInvoke<void>('close_explorer'),
+  explorerHomeInfo: () =>
+    safeInvoke<{
+      places: Array<{ id: string; name: string; path: string }>;
+      drives: Array<{ name: string; mountPoint: string; totalGb: number; usedGb: number; percent: number }>;
+    }>('explorer_home_info'),
+  explorerListDir: (path: string, showHidden: boolean) =>
+    safeInvoke<
+      Array<{
+        name: string;
+        path: string;
+        isDir: boolean;
+        sizeBytes: number;
+        modifiedMs: number;
+        modifiedLabel: string;
+        extension: string;
+        hidden: boolean;
+      }>
+    >('explorer_list_dir', { path, showHidden }, []),
+  explorerSearch: (root: string, query: string) =>
+    safeInvoke<
+      Array<{
+        name: string;
+        path: string;
+        isDir: boolean;
+        sizeBytes: number;
+        modifiedMs: number;
+        modifiedLabel: string;
+        extension: string;
+        hidden: boolean;
+      }>
+    >('explorer_search', { root, query }, []),
+  explorerPreview: (path: string) =>
+    safeInvoke<{
+      kind: string;
+      name: string;
+      path: string;
+      sizeBytes: number;
+      modifiedLabel: string;
+      content: string | null;
+      itemCount: number | null;
+    }>('explorer_preview', { path }),
+  explorerCreateFolder: (parent: string, name: string) =>
+    safeInvoke<string>('explorer_create_folder', { parent, name }),
+  explorerRename: (path: string, newName: string) =>
+    safeInvoke<string>('explorer_rename', { path, newName }),
+  explorerCopyItem: (src: string, destDir: string) =>
+    safeInvoke<string>('explorer_copy_item', { src, destDir }),
+  explorerMoveItem: (src: string, destDir: string) =>
+    safeInvoke<string>('explorer_move_item', { src, destDir }),
+  explorerDeleteToTrash: (path: string) => safeInvoke<void>('explorer_delete_to_trash', { path }),
+  explorerOpenTerminal: (path: string) => safeInvoke<void>('explorer_open_terminal', { path }),
   restoreTaskbar: () => safeInvoke<void>('restore_taskbar'),
   quitApp: () => safeInvoke<void>('quit_app'),
 };
