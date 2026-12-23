@@ -459,7 +459,7 @@ fn open_panel(
         "settings" => (680, 560),
         "calendar" => (390, 540),
         "quick_settings" => (370, 470),
-        "home" => (410, 620),
+        "home" => (410, 665),
         _ => (380, 420),
     };
     let center_x = anchor_x

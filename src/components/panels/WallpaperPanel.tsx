@@ -151,7 +151,7 @@ export function WallpaperPanel() {
       </div>
 
       {/* Category chips */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0 pb-0.5">
         {CATEGORIES.map((c) => (
           <button
             key={c}
@@ -168,12 +168,12 @@ export function WallpaperPanel() {
       </div>
 
       {/* 3-col Thumbnail Grid */}
-      <div className="flex-1 oriel-scroll grid grid-cols-3 gap-2 content-start pr-0.5">
+      <div className="flex-1 min-h-0 oriel-scroll grid grid-cols-3 auto-rows-max gap-2.5 pr-1">
         {items.map((w) => (
           <button
             key={w.id}
             onClick={() => apply(w)}
-            className="group relative aspect-[16/10] rounded-xl overflow-hidden border border-white/10 hover:border-white/40 transition-all cursor-pointer bg-white/5"
+            className="group relative w-full h-[108px] rounded-xl overflow-hidden border border-white/10 hover:border-white/45 transition-all cursor-pointer bg-white/5 shrink-0"
             title={`${w.title} (${w.resolution})`}
           >
             <img

@@ -117,7 +117,7 @@ export function HomePanel({
       : 0;
 
   return (
-    <div className="p-4 flex flex-col gap-2.5 h-full oriel-scroll">
+    <div className="p-3.5 flex flex-col gap-2 h-full oriel-scroll">
       {/* Header: Greeting + Mascot + Clock */}
       <div className="flex items-start justify-between gap-2 pb-1">
         <div className="min-w-0">
