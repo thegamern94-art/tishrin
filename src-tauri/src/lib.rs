@@ -586,6 +586,17 @@ fn open_panel(
             (370, h.clamp(160, 620))
         },
         "home" => (410, 665),
+        "widget" => match widget_id.as_deref() {
+            Some("ai_usage") | Some("ai") | Some("gemini") => (388, 496),
+            Some("cpu") | Some("cpu-top") => (398, 520),
+            Some("memory") | Some("ram-top") => (398, 495),
+            Some("net") | Some("ping") | Some("ip") => (390, 420),
+            Some("gpu") => (388, 315),
+            Some("temp") => (370, 290),
+            Some("disk") => (380, 290),
+            Some("commands") => (360, 270),
+            _ => (380, 420),
+        },
         _ => (380, 420),
     };
     let center_x = anchor_x

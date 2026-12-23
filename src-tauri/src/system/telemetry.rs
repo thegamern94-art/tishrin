@@ -1,13 +1,128 @@
-use crate::models::{ProcessMetric, TelemetrySnapshot};
+use crate::models::{ProcessMetric, TelemetrySnapshot, TempReading};
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use sysinfo::{Disks, Networks, System};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+struct StaticHwInfo {
+    ram_info: String,
+    display_info: String,
+    net_adapter: String,
+    net_ip: String,
+    net_gateway: String,
+    net_dns: String,
+}
+
+static STATIC_HW: OnceLock<StaticHwInfo> = OnceLock::new();
+
+fn query_static_hw() -> StaticHwInfo {
+    #[cfg(windows)]
+    {
+        let script = r#"
+$ram = @(Get-CimInstance Win32_PhysicalMemory -ErrorAction SilentlyContinue)
+$ramInfo = if ($ram.Count -gt 0) {
+  $gb = [math]::Round($ram[0].Capacity / 1GB)
+  $spd = $ram[0].Speed
+  "$($ram.Count) x $gb GB at $spd MHz"
+} else { '' }
+$vc = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Select-Object -First 1
+$disp = if ($vc -and $vc.CurrentHorizontalResolution) {
+  "$($vc.CurrentHorizontalResolution) x $($vc.CurrentVerticalResolution) at $($vc.CurrentRefreshRate) Hz"
+} else { '' }
+$nc = Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1
+$ad = if ($nc) { $nc.InterfaceAlias } else { '' }
+$ip = if ($nc) { $nc.IPv4Address.IPAddress } else { '' }
+$gw = if ($nc) { $nc.IPv4DefaultGateway.NextHop } else { '' }
+$dns = if ($nc) { ($nc.DNSServer.ServerAddresses | Where-Object { $_ -match '^\d+\.' } | Select-Object -First 2) -join ', ' } else { '' }
+Write-Output "$ramInfo|$disp|$ad|$ip|$gw|$dns"
+"#;
+        if let Ok(out) = Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let parts: Vec<&str> = line.split('|').collect();
+            if parts.len() >= 6 {
+                return StaticHwInfo {
+                    ram_info: parts[0].to_string(),
+                    display_info: parts[1].to_string(),
+                    net_adapter: parts[2].to_string(),
+                    net_ip: parts[3].to_string(),
+                    net_gateway: parts[4].to_string(),
+                    net_dns: parts[5].to_string(),
+                };
+            }
+        }
+    }
+    StaticHwInfo {
+        ram_info: String::new(),
+        display_info: String::new(),
+        net_adapter: String::new(),
+        net_ip: String::new(),
+        net_gateway: String::new(),
+        net_dns: String::new(),
+    }
+}
+
+fn static_hw() -> &'static StaticHwInfo {
+    STATIC_HW.get_or_init(query_static_hw)
+}
+
+#[derive(Default, Clone)]
+struct GpuReading {
+    name: Option<String>,
+    util: Option<f32>,
+    vram_used_mb: Option<u64>,
+    vram_total_mb: Option<u64>,
+    temp_c: Option<f32>,
+}
+
+fn query_nvidia_gpu() -> GpuReading {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("nvidia-smi");
+        cmd.args([
+            "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+            "--format=csv,noheader,nounits",
+        ])
+        .creation_flags(CREATE_NO_WINDOW);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout);
+                if let Some(first) = s.lines().next() {
+                    let parts: Vec<&str> = first.split(',').map(|x| x.trim()).collect();
+                    if parts.len() >= 5 {
+                        return GpuReading {
+                            name: Some(parts[0].to_string()),
+                            util: parts[1].parse::<f32>().ok().map(|v| v.clamp(0.0, 100.0)),
+                            vram_used_mb: parts[2].parse::<u64>().ok(),
+                            vram_total_mb: parts[3].parse::<u64>().ok(),
+                            temp_c: parts[4].parse::<f32>().ok(),
+                        };
+                    }
+                }
+            }
+        }
+    }
+    GpuReading::default()
+}
 
 pub struct TelemetryService {
     sys: Mutex<System>,
     networks: Mutex<Networks>,
     disks: Mutex<Disks>,
     cpu_history: Mutex<VecDeque<f32>>,
+    gpu_history: Mutex<VecDeque<f32>>,
+    net_rx_history: Mutex<VecDeque<f64>>,
+    net_tx_history: Mutex<VecDeque<f64>>,
+    last_gpu: Mutex<(u64, GpuReading)>,
 }
 
 impl TelemetryService {
@@ -16,23 +131,64 @@ impl TelemetryService {
         sys.refresh_all();
         let networks = Networks::new_with_refreshed_list();
         let disks = Disks::new_with_refreshed_list();
+        // Warm static hardware cache in background once
+        std::thread::spawn(|| {
+            let _ = static_hw();
+        });
         Self {
             sys: Mutex::new(sys),
             networks: Mutex::new(networks),
             disks: Mutex::new(disks),
             cpu_history: Mutex::new(VecDeque::with_capacity(28)),
+            gpu_history: Mutex::new(VecDeque::with_capacity(28)),
+            net_rx_history: Mutex::new(VecDeque::with_capacity(20)),
+            net_tx_history: Mutex::new(VecDeque::with_capacity(20)),
+            last_gpu: Mutex::new((0, GpuReading::default())),
         }
     }
 
     pub fn snapshot(&self) -> TelemetrySnapshot {
-        let (cpu_percent, mem_used, mem_total, top_cpu, top_mem) = {
+        let (
+            cpu_percent,
+            cpu_per_core,
+            cpu_name,
+            cpu_cores,
+            cpu_threads,
+            cpu_mhz,
+            process_count,
+            mem_used,
+            mem_free,
+            mem_total,
+            swap_used,
+            swap_total,
+            top_cpu,
+            top_mem,
+        ) = {
             let mut sys = self.sys.lock().unwrap();
             sys.refresh_cpu_usage();
             sys.refresh_memory();
             sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
             let cpu = sys.global_cpu_usage().clamp(0.0, 100.0);
+            let per_core: Vec<f32> = sys
+                .cpus()
+                .iter()
+                .map(|c| c.cpu_usage().clamp(0.0, 100.0))
+                .collect();
+            let c_name = sys
+                .cpus()
+                .first()
+                .map(|c| c.brand().trim().to_string())
+                .unwrap_or_default();
+            let c_threads = sys.cpus().len();
+            let c_cores = sys.physical_core_count().unwrap_or(c_threads);
+            let c_mhz = sys.cpus().first().map(|c| c.frequency()).unwrap_or(0);
+            let proc_cnt = sys.processes().len() as u32;
+
             let used = sys.used_memory() as f32 / (1024.0 * 1024.0 * 1024.0);
+            let avail = sys.available_memory() as f32 / (1024.0 * 1024.0 * 1024.0);
             let total = (sys.total_memory() as f32 / (1024.0 * 1024.0 * 1024.0)).max(0.1);
+            let s_used = sys.used_swap() as f32 / (1024.0 * 1024.0 * 1024.0);
+            let s_total = sys.total_swap() as f32 / (1024.0 * 1024.0 * 1024.0);
 
             let mut procs: Vec<ProcessMetric> = sys
                 .processes()
@@ -44,13 +200,24 @@ impl TelemetryService {
                 })
                 .collect();
 
-            procs.sort_by(|a, b| b.cpu_percent.partial_cmp(&a.cpu_percent).unwrap_or(std::cmp::Ordering::Equal));
+            procs.sort_by(|a, b| {
+                b.cpu_percent
+                    .partial_cmp(&a.cpu_percent)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             let top_cpu = procs.iter().take(5).cloned().collect();
 
-            procs.sort_by(|a, b| b.memory_mb.partial_cmp(&a.memory_mb).unwrap_or(std::cmp::Ordering::Equal));
+            procs.sort_by(|a, b| {
+                b.memory_mb
+                    .partial_cmp(&a.memory_mb)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             let top_mem = procs.iter().take(5).cloned().collect();
 
-            (cpu, used, total, top_cpu, top_mem)
+            (
+                cpu, per_core, c_name, c_cores, c_threads, c_mhz, proc_cnt, used, avail, total,
+                s_used, s_total, top_cpu, top_mem,
+            )
         };
 
         let history = {
@@ -62,19 +229,45 @@ impl TelemetryService {
             h.iter().copied().collect::<Vec<f32>>()
         };
 
-        let (net_rx, net_tx) = {
+        let (net_rx, net_tx, tot_rx_gb, tot_tx_gb) = {
             let mut nets = self.networks.lock().unwrap();
             nets.refresh(true);
             let mut rx = 0u64;
             let mut tx = 0u64;
+            let mut trx = 0u64;
+            let mut ttx = 0u64;
             for (_name, data) in nets.iter() {
                 rx += data.received();
                 tx += data.transmitted();
+                trx += data.total_received();
+                ttx += data.total_transmitted();
             }
-            (rx as f64 / 1024.0, tx as f64 / 1024.0)
+            (
+                rx as f64 / 1024.0,
+                tx as f64 / 1024.0,
+                trx as f64 / (1024.0 * 1024.0 * 1024.0),
+                ttx as f64 / (1024.0 * 1024.0 * 1024.0),
+            )
         };
 
-        let (disk_used, disk_total) = {
+        let net_rx_hist = {
+            let mut h = self.net_rx_history.lock().unwrap();
+            if h.len() >= 18 {
+                h.pop_front();
+            }
+            h.push_back(net_rx);
+            h.iter().copied().collect::<Vec<f64>>()
+        };
+        let net_tx_hist = {
+            let mut h = self.net_tx_history.lock().unwrap();
+            if h.len() >= 18 {
+                h.pop_front();
+            }
+            h.push_back(net_tx);
+            h.iter().copied().collect::<Vec<f64>>()
+        };
+
+        let (disk_used, disk_free, disk_total) = {
             let mut disks = self.disks.lock().unwrap();
             disks.refresh(true);
             let mut total = 0u64;
@@ -84,23 +277,88 @@ impl TelemetryService {
                 avail += d.available_space();
             }
             let total_gb = (total as f32 / (1024.0 * 1024.0 * 1024.0)).max(0.1);
+            let free_gb = avail as f32 / (1024.0 * 1024.0 * 1024.0);
             let used_gb = ((total.saturating_sub(avail)) as f32 / (1024.0 * 1024.0 * 1024.0)).max(0.0);
-            (used_gb, total_gb)
+            (used_gb, free_gb, total_gb)
         };
 
+        // Lightweight GPU reading cached for 4s
+        let now_sec = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let gpu = {
+            let mut guard = self.last_gpu.lock().unwrap();
+            if now_sec.saturating_sub(guard.0) >= 4 || guard.1.name.is_none() {
+                let fresh = query_nvidia_gpu();
+                *guard = (now_sec, fresh.clone());
+                fresh
+            } else {
+                guard.1.clone()
+            }
+        };
+        let gpu_history = {
+            let mut h = self.gpu_history.lock().unwrap();
+            if h.len() >= 24 {
+                h.pop_front();
+            }
+            h.push_back(gpu.util.unwrap_or(0.0));
+            h.iter().copied().collect::<Vec<f32>>()
+        };
+
+        let mut temps = Vec::new();
+        if let Some(gt) = gpu.temp_c {
+            temps.push(TempReading {
+                label: gpu
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| "GPU".into())
+                    .replace("NVIDIA GeForce ", ""),
+                celsius: (gt * 10.0).round() / 10.0,
+            });
+        }
+
+        let hw = STATIC_HW.get();
         let (battery_percent, battery_charging, battery_minutes_left, power_saver) = read_battery();
 
         TelemetrySnapshot {
             cpu_percent,
             cpu_history: history,
+            cpu_per_core,
+            cpu_name,
+            cpu_cores,
+            cpu_threads,
+            cpu_mhz,
+            process_count,
             memory_percent: (mem_used / mem_total * 100.0).clamp(0.0, 100.0),
             memory_used_gb: (mem_used * 10.0).round() / 10.0,
+            memory_free_gb: (mem_free * 10.0).round() / 10.0,
             memory_total_gb: (mem_total * 10.0).round() / 10.0,
+            memory_swap_used_gb: (swap_used * 10.0).round() / 10.0,
+            memory_swap_total_gb: (swap_total * 10.0).round() / 10.0,
+            ram_info: hw.map(|x| x.ram_info.clone()).unwrap_or_default(),
             disk_used_gb: disk_used.round(),
             disk_total_gb: disk_total.round(),
+            disk_free_gb: disk_free.round(),
             disk_percent: (disk_used / disk_total * 100.0).clamp(0.0, 100.0),
             net_rx_kbps: (net_rx * 10.0).round() / 10.0,
             net_tx_kbps: (net_tx * 10.0).round() / 10.0,
+            net_rx_history: net_rx_hist,
+            net_tx_history: net_tx_hist,
+            net_total_rx_gb: (tot_rx_gb * 100.0).round() / 100.0,
+            net_total_tx_gb: (tot_tx_gb * 100.0).round() / 100.0,
+            net_adapter: hw.map(|x| x.net_adapter.clone()).unwrap_or_default(),
+            net_ip: hw.map(|x| x.net_ip.clone()).unwrap_or_default(),
+            net_gateway: hw.map(|x| x.net_gateway.clone()).unwrap_or_default(),
+            net_dns: hw.map(|x| x.net_dns.clone()).unwrap_or_default(),
+            gpu_name: gpu.name,
+            gpu_percent: gpu.util,
+            gpu_history,
+            gpu_vram_used_mb: gpu.vram_used_mb,
+            gpu_vram_total_mb: gpu.vram_total_mb,
+            gpu_temp_c: gpu.temp_c,
+            display_info: hw.map(|x| x.display_info.clone()).unwrap_or_default(),
+            temps,
             uptime_secs: System::uptime(),
             battery_percent,
             battery_charging,

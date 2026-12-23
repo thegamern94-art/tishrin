@@ -23,10 +23,16 @@ import type {
   TodoItem,
   WeatherData,
 } from '../../types/ipc';
-import { api, safeEmit } from '../../lib/tauri';
+import { api, safeEmit, safeListen } from '../../lib/tauri';
 import { DAILY_QUOTES, WIDGET_CATALOG } from '../../lib/widgets';
 import { formatBytes, formatClock } from '../../lib/pillQueue';
-import { Sparkline } from '../Sparkline';
+import { AppGlyph, Sparkline } from '../Sparkline';
+import {
+  ConcentricQuotaRing,
+  computePaceStats,
+  formatCompactTokens,
+  formatResetDayTime,
+} from '../AiUsageRing';
 
 const RSS_SOURCES = [
   { id: 'hn', label: 'Hacker News' },
@@ -104,9 +110,19 @@ export function WidgetPopover({
   }, [widgetId, meta?.apiKeyName]);
 
   useEffect(() => {
-    if (['cpu', 'cpu-top', 'memory', 'ram-top', 'disk', 'net', 'uptime', 'battery', 'battery-ring', 'battery-core', 'battery-dots', 'battery-gauge', 'gpu'].includes(widgetId)) {
+    if (['cpu', 'cpu-top', 'memory', 'ram-top', 'disk', 'net', 'uptime', 'battery', 'battery-ring', 'battery-core', 'battery-dots', 'battery-gauge', 'gpu', 'temp', 'ping', 'ip'].includes(widgetId)) {
       api.getTelemetry().then(setTelemetry).catch(() => {});
+      let unsub: (() => void) | null = null;
+      safeListen<TelemetrySnapshot>('telemetry:updated', setTelemetry).then((u) => {
+        unsub = u;
+      });
+      return () => {
+        if (unsub) unsub();
+      };
     }
+  }, [widgetId]);
+
+  useEffect(() => {
     if (['weather', 'weather-hours', 'weather-days', 'weather-details', 'weather-glance', 'sun', 'air', 'temp'].includes(widgetId)) {
       api.getWeather(config?.weatherCity || 'London').then(setWeather).catch(() => {});
     }
@@ -152,7 +168,7 @@ export function WidgetPopover({
 
   const tempUnit = config?.temperatureUnit ?? 'C';
 
-  // --- AI: Live Plan Usage & Open AI App ---
+  // --- AI: 1:1 Oriel Dual-Ring Plan Usage + Real Local Today Tokens ---
   if (widgetId === 'ai_usage' || widgetId === 'ai' || widgetId === 'gemini') {
     const refreshAi = async () => {
       setAiLoading(true);
@@ -164,63 +180,139 @@ export function WidgetPopover({
         setAiLoading(false);
       }
     };
-    const barColor = (pct: number) =>
-      pct >= 50 ? '#34d399' : pct >= 20 ? '#f59e0b' : '#fb7185';
+    const weeklyBucket = aiUsage?.buckets?.find((b) => b.label === 'Weekly');
+    const fiveHrBucket = aiUsage?.buckets?.find((b) => b.label === '5h');
+    const weeklyPct = weeklyBucket ? Math.round(weeklyBucket.remainingPercent) : null;
+    const fiveHrPct = fiveHrBucket ? Math.round(fiveHrBucket.remainingPercent) : null;
+    const { weeklyPerDay, weeklyProjectedEnd, fiveHrRunout } = computePaceStats(
+      weeklyPct,
+      weeklyBucket?.resetTime,
+      fiveHrPct,
+      fiveHrBucket?.resetTime,
+    );
+
+    const tCached = aiUsage?.tokensCached ?? 0;
+    const tIn = aiUsage?.tokensIn ?? 0;
+    const tOut = aiUsage?.tokensOut ?? 0;
+    const tTotal = aiUsage?.tokensTotal ?? 0;
+    const barSum = Math.max(1, tCached + tIn + tOut);
+    const cachedW = (tCached / barSum) * 100;
+    const inW = (tIn / barSum) * 100;
+    const outW = (tOut / barSum) * 100;
+
     return (
       <div className="p-4 flex flex-col gap-3 h-full oriel-scroll">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <h3 className="text-[14.5px] font-medium text-white flex items-center gap-2">
-              {aiUsage?.appName || 'AI Usage'}
-              {aiUsage?.activeAiApp && (
-                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
-                  Open
-                </span>
-              )}
-            </h3>
-            <p className="text-[11px] text-[var(--ink-3)]">
-              {aiUsage?.sublabel || (aiLoading ? 'Checking live quota…' : 'Live plan usage & limits')}
-            </p>
+        {/* Top eyebrow + live badge + refresh */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-[11.5px] font-medium text-[var(--ink-2)]">
+              {aiUsage?.appName || 'Antigravity'} usage
+            </span>
+            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-white/8 text-[var(--ink-2)]">
+              {aiLoading ? 'Refreshing…' : aiUsage?.source || 'agy /usage'}
+            </span>
           </div>
           <button
             onClick={refreshAi}
-            className="w-7 h-7 rounded-full bg-white/8 hover:bg-white/16 flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer shrink-0"
+            className="w-6 h-6 rounded-full bg-white/8 hover:bg-white/16 flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer shrink-0"
             title="Refresh live quota"
           >
-            <RefreshCw size={13} className={aiLoading ? 'animate-spin' : ''} />
+            <RefreshCw size={11.5} className={aiLoading ? 'animate-spin' : ''} />
           </button>
         </div>
 
+        {/* Hero app icon + name + plan badge */}
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-[12px] bg-white/95 shadow-sm flex items-center justify-center overflow-hidden shrink-0">
+            <AppGlyph
+              path={aiUsage?.appExePath || 'Antigravity'}
+              name={aiUsage?.appName || 'Antigravity'}
+              size={30}
+            />
+          </div>
+          <div className="min-w-0 leading-tight">
+            <div className="flex items-center gap-2">
+              <span className="text-[18px] font-semibold text-white truncate">
+                {aiUsage?.appName || 'Antigravity'}
+              </span>
+              {aiUsage?.activeAiApp && (
+                <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-[7px] bg-white/12 text-[var(--ink)]">
+                  Live
+                </span>
+              )}
+            </div>
+            <div className="text-[11.5px] text-[var(--ink-3)] truncate mt-0.5">
+              Plan limits, as {aiUsage?.appName || 'Antigravity'} last told us
+            </div>
+          </div>
+        </div>
+
+        {/* Concentric Dual-Ring Gauge + Right Breakdown */}
         {aiUsage?.buckets && aiUsage.buckets.length > 0 ? (
-          <div className="flex flex-col gap-2.5">
-            {aiUsage.buckets.map((b, i) => {
-              const pct = Math.max(0, Math.min(100, Math.round(b.remainingPercent)));
-              return (
-                <div key={i} className="oriel-card p-3.5 flex flex-col gap-2">
+          <>
+            <div className="flex items-center gap-4 py-1">
+              <ConcentricQuotaRing
+                size={98}
+                stroke={9}
+                outerPct={weeklyPct ?? 0}
+                innerPct={fiveHrPct ?? 0}
+                outerColor="#2488ff"
+                innerColor="#7ec2ff"
+                centerValue={`${fiveHrPct ?? weeklyPct ?? 0}`}
+                centerSub="LEFT"
+              />
+              <div className="flex-1 flex flex-col gap-2.5 min-w-0 text-[12px]">
+                {weeklyPct != null && (
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12.5px] font-medium text-white">{b.name}</span>
-                    <span
-                      className="text-[15px] font-semibold tabular-nums"
-                      style={{ color: barColor(pct) }}
-                    >
-                      {pct}%
+                    <span className="flex items-center gap-2 text-white font-medium whitespace-nowrap">
+                      <span className="w-2 h-2 rounded-full bg-[#2488ff] shrink-0" />
+                      Weekly
+                      <span className="tabular-nums font-semibold">{weeklyPct}%</span>
+                    </span>
+                    <span className="text-[10.5px] text-[var(--ink-3)] truncate">
+                      {weeklyBucket?.resetTime ? `resets ${formatResetDayTime(weeklyBucket.resetTime)}` : ''}
                     </span>
                   </div>
-                  <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all duration-300"
-                      style={{ width: `${pct}%`, background: barColor(pct) }}
-                    />
+                )}
+                {fiveHrPct != null && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 text-white font-medium whitespace-nowrap">
+                      <span className="w-2 h-2 rounded-full bg-[#7ec2ff] shrink-0" />
+                      5-hour
+                      <span className="tabular-nums font-semibold">{fiveHrPct}%</span>
+                    </span>
+                    <span
+                      className={`text-[10.5px] truncate ${
+                        fiveHrRunout ? 'text-amber-400' : 'text-[var(--ink-3)]'
+                      }`}
+                    >
+                      {fiveHrRunout
+                        ? `used up in ${fiveHrRunout} at this pace`
+                        : fiveHrBucket?.resetTime
+                          ? `resets ${formatResetDayTime(fiveHrBucket.resetTime)}`
+                          : ''}
+                    </span>
                   </div>
-                  {(b.description || b.resetTime) && (
-                    <div className="text-[10.5px] text-[var(--ink-3)] leading-snug">
-                      {b.description || `Resets ${new Date(b.resetTime!).toLocaleString()}`}
-                    </div>
-                  )}
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 text-[var(--ink-2)] whitespace-nowrap">
+                    <span className="w-2 h-2 rounded-full bg-white/25 shrink-0" />
+                    Left
+                    <span className="tabular-nums text-white">{weeklyPct ?? fiveHrPct ?? 0}%</span>
+                  </span>
+                  <span className="text-[10.5px] text-[var(--ink-3)] truncate">
+                    {weeklyPerDay != null ? `about ${weeklyPerDay}% a day until then` : ''}
+                  </span>
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            </div>
+
+            {weeklyProjectedEnd != null && (
+              <div className="text-[11.5px] text-[var(--ink-2)]">
+                At this pace weekly finishes at about <span className="text-white font-medium">{weeklyProjectedEnd}%</span> used.
+              </div>
+            )}
+          </>
         ) : (
           <div className="oriel-card p-3.5 text-[12px] text-[var(--ink-2)] leading-relaxed">
             {aiLoading
@@ -229,69 +321,419 @@ export function WidgetPopover({
           </div>
         )}
 
-        <div className="mt-auto pt-1 flex items-center justify-between text-[10.5px] text-[var(--ink-3)]">
-          <span>
-            Source: <code className="text-white/75">{aiUsage?.source || 'agy /usage'}</code>
-          </span>
-          {aiUsage?.updatedAt && <span>Updated {aiUsage.updatedAt}</span>}
+        {/* Today's Real Local Sessions & Tokens 2×2 Grid */}
+        <div className="flex flex-col gap-2 pt-0.5">
+          <div className="text-[11.5px] text-[var(--ink-2)]">
+            Today · {aiUsage?.sessionsToday ?? 0} {aiUsage?.sessionsToday === 1 ? 'session' : 'sessions'}
+            {aiUsage?.modelName && (
+              <span className="text-[var(--ink-3)]"> · {aiUsage.modelName}</span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="oriel-card px-3.5 py-2.5">
+              <div className="text-[16px] font-semibold text-white tabular-nums leading-tight">
+                {formatCompactTokens(tTotal)}
+              </div>
+              <div className="text-[10.5px] text-[var(--ink-3)] mt-0.5">Tokens</div>
+            </div>
+            <div className="oriel-card px-3.5 py-2.5">
+              <div className="text-[16px] font-semibold text-white tabular-nums leading-tight">
+                {formatCompactTokens(tIn)}
+              </div>
+              <div className="text-[10.5px] text-[var(--ink-3)] mt-0.5">In</div>
+            </div>
+            <div className="oriel-card px-3.5 py-2.5">
+              <div className="text-[16px] font-semibold text-white tabular-nums leading-tight">
+                {formatCompactTokens(tCached)}
+              </div>
+              <div className="text-[10.5px] text-[var(--ink-3)] mt-0.5">Cached</div>
+            </div>
+            <div className="oriel-card px-3.5 py-2.5">
+              <div className="text-[16px] font-semibold text-white tabular-nums leading-tight">
+                {formatCompactTokens(tOut)}
+              </div>
+              <div className="text-[10.5px] text-[var(--ink-3)] mt-0.5">Out</div>
+            </div>
+          </div>
+
+          {/* Segmented token composition bar (Cached deep blue · In bright blue · Out green) */}
+          <div className="flex h-1.5 w-full rounded-full overflow-hidden gap-0.5 bg-white/8 mt-0.5">
+            {tCached > 0 && (
+              <div className="h-full rounded-full bg-[#1d54a6]" style={{ width: `${cachedW}%` }} />
+            )}
+            {tIn > 0 && (
+              <div className="h-full rounded-full bg-[#2488ff]" style={{ width: `${inW}%` }} />
+            )}
+            {tOut > 0 && (
+              <div className="h-full rounded-full bg-[#34d399]" style={{ width: `${Math.max(2, outW)}%` }} />
+            )}
+          </div>
+          <div className="text-[10.5px] text-[var(--ink-3)] leading-snug pt-0.5">
+            Real tokens logged locally today across your Antigravity sessions (cached, new in, and out).
+            {aiUsage?.updatedAt ? ` Updated ${aiUsage.updatedAt}.` : ''}
+          </div>
         </div>
       </div>
     );
   }
 
-  // --- SYSTEM: CPU ---
-  if (widgetId === 'cpu' || widgetId === 'cpu-top' || widgetId === 'gpu') {
+  // --- SYSTEM: Processor (1:1 Oriel match!) ---
+  if (widgetId === 'cpu' || widgetId === 'cpu-top') {
+    const pct = Math.round(telemetry?.cpuPercent ?? 0);
+    const cores = telemetry?.cpuPerCore ?? [];
+    const up = telemetry?.uptimeSecs ?? 0;
+    const upStr =
+      up >= 86400
+        ? `${Math.floor(up / 86400)}d ${Math.floor((up % 86400) / 3600)}h`
+        : `${Math.floor(up / 3600)}h ${Math.floor((up % 3600) / 60)}m`;
+    const hist = telemetry?.cpuHistory ?? [];
+    const areaW = 344;
+    const areaH = 54;
+    const pts = hist.length > 1 ? hist : [0, pct];
+    const polyPts = pts
+      .map((v, i) => {
+        const x = (i / Math.max(1, pts.length - 1)) * areaW;
+        const y = areaH - (Math.min(100, Math.max(0, v)) / 100) * (areaH - 6) - 2;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+    const ghz = telemetry?.cpuMhz ? `${(telemetry.cpuMhz / 1000).toFixed(2)} GHz` : '';
+
     return (
       <div className="p-4 flex flex-col gap-3 h-full oriel-scroll">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-[14px] font-medium text-white">{meta?.name}</h3>
-            <p className="text-[11px] text-[var(--ink-3)]">Live utilization &amp; top processes</p>
+        <div className="text-[11.5px] text-[var(--ink-2)]">Processor</div>
+
+        {/* Ring + Per-core vertical bars */}
+        <div className="flex items-center gap-3.5">
+          <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+            <svg viewBox="0 0 64 64" className="w-full h-full -rotate-90">
+              <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(255,255,255,0.10)" strokeWidth="6" />
+              <circle
+                cx="32"
+                cy="32"
+                r="26"
+                fill="none"
+                stroke="#6366f1"
+                strokeWidth="6"
+                pathLength="100"
+                strokeDasharray={`${pct} 100`}
+                strokeLinecap="round"
+              />
+            </svg>
+            <span className="absolute text-[15px] font-semibold text-white tabular-nums">
+              {pct}<span className="text-[9px] text-[var(--ink-3)]">%</span>
+            </span>
           </div>
-          <span className="text-[24px] font-medium text-white tabular-nums">
-            {Math.round(telemetry?.cpuPercent ?? 0)}%
-          </span>
-        </div>
-        <div className="oriel-card p-3 flex items-center justify-center">
-          <Sparkline data={telemetry?.cpuHistory ?? []} width={320} height={64} />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          {(telemetry?.topCpuApps ?? []).map((p, i) => (
-            <div key={i} className="oriel-card px-3 py-2 flex items-center justify-between text-[12px]">
-              <span className="text-white truncate">{p.name}</span>
-              <span className="text-[var(--ink-2)] tabular-nums">{p.cpuPercent.toFixed(1)}%</span>
+          <div className="flex-1 flex flex-col gap-1.5 min-w-0">
+            <div className="flex items-end gap-[3px] h-9">
+              {(cores.length > 0 ? cores.slice(0, 16) : Array(12).fill(pct)).map((c, i) => (
+                <div key={i} className="flex-1 h-full rounded-[3px] bg-white/8 overflow-hidden flex items-end">
+                  <div
+                    className="w-full rounded-[2px] transition-all duration-300"
+                    style={{ height: `${Math.max(8, Math.min(100, c))}%`, background: '#6366f1' }}
+                  />
+                </div>
+              ))}
             </div>
-          ))}
+            <div className="text-[10.5px] text-[var(--ink-3)] tabular-nums truncate">
+              {telemetry?.cpuThreads ?? 0} threads{ghz ? `, ${ghz}` : ''}
+            </div>
+          </div>
+        </div>
+
+        {/* Model info */}
+        <div className="leading-tight">
+          <div className="text-[13.5px] font-semibold text-white truncate">
+            {telemetry?.cpuName || 'Processor'}
+          </div>
+          <div className="text-[11px] text-[var(--ink-3)] mt-0.5 tabular-nums">
+            {telemetry?.cpuCores ?? 0} cores, {telemetry?.cpuThreads ?? 0} threads{ghz ? ` · ${ghz}` : ''}
+          </div>
+        </div>
+
+        {/* Area chart */}
+        <div className="oriel-card overflow-hidden p-0 h-[56px]">
+          <svg viewBox={`0 0 ${areaW} ${areaH}`} className="w-full h-full" preserveAspectRatio="none">
+            <polygon points={`0,${areaH} ${polyPts} ${areaW},${areaH}`} fill="rgba(99,102,241,0.22)" />
+            <polyline points={polyPts} fill="none" stroke="#6366f1" strokeWidth="1.8" strokeLinejoin="round" />
+          </svg>
+        </div>
+
+        {/* 2×2 stat grid */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="oriel-card px-3 py-2">
+            <div className="text-[15px] font-semibold text-white tabular-nums">{telemetry?.processCount ?? 0}</div>
+            <div className="text-[10.5px] text-[var(--ink-3)]">Programs running</div>
+          </div>
+          <div className="oriel-card px-3 py-2">
+            <div className="text-[15px] font-semibold text-white tabular-nums">{upStr}</div>
+            <div className="text-[10.5px] text-[var(--ink-3)]">Running for</div>
+          </div>
+          <div className="oriel-card px-3 py-2">
+            <div className="text-[15px] font-semibold text-white tabular-nums">{telemetry?.cpuCores ?? 0}</div>
+            <div className="text-[10.5px] text-[var(--ink-3)]">Physical cores</div>
+          </div>
+          <div className="oriel-card px-3 py-2">
+            <div className="text-[15px] font-semibold text-white tabular-nums">{telemetry?.cpuThreads ?? 0}</div>
+            <div className="text-[10.5px] text-[var(--ink-3)]">Threads</div>
+          </div>
+        </div>
+
+        {/* Top CPU apps */}
+        <div className="flex flex-col gap-1.5">
+          <div className="text-[10.5px] text-[var(--ink-3)]">Using the most</div>
+          {(telemetry?.topCpuApps ?? []).map((p, i) => {
+            const barPct = Math.min(100, Math.max(3, p.cpuPercent));
+            return (
+              <div key={i} className="flex items-center gap-2 text-[11.5px]">
+                <span className="text-white truncate flex-1">{p.name}</span>
+                <span className="text-[var(--ink-2)] tabular-nums w-11 text-right">{p.cpuPercent.toFixed(1)}%</span>
+                <span className="w-16 h-1.5 rounded-full bg-white/10 overflow-hidden shrink-0">
+                  <span className="block h-full rounded-full bg-[#6366f1]" style={{ width: `${barPct}%` }} />
+                </span>
+              </div>
+            );
+          })}
         </div>
       </div>
     );
   }
 
-  // --- SYSTEM: Memory ---
+  // --- SYSTEM: Graphics (1:1 Oriel match — real nvidia-smi!) ---
+  if (widgetId === 'gpu') {
+    const pct = Math.round(telemetry?.gpuPercent ?? 0);
+    const vUsedGb = ((telemetry?.gpuVramUsedMb ?? 0) / 1024).toFixed(1);
+    const vTotGb = ((telemetry?.gpuVramTotalMb ?? 0) / 1024).toFixed(1);
+    const gTemp = telemetry?.gpuTempC != null ? Math.round(telemetry.gpuTempC) : null;
+    const displayTemp = gTemp != null ? (tempUnit === 'F' ? `${Math.round(gTemp * 1.8 + 32)}°` : `${gTemp}°`) : '—';
+    const hist = telemetry?.gpuHistory ?? [];
+    const pts = hist.length > 1 ? hist : [0, pct];
+    const areaW = 240;
+    const areaH = 44;
+    const polyPts = pts
+      .map((v, i) => `${((i / Math.max(1, pts.length - 1)) * areaW).toFixed(1)},${(areaH - (Math.min(100, v) / 100) * (areaH - 6) - 2).toFixed(1)}`)
+      .join(' ');
+
+    return (
+      <div className="p-4 flex flex-col gap-3 h-full">
+        <div className="text-[11.5px] text-[var(--ink-2)]">Graphics</div>
+        <div className="flex items-center gap-3.5">
+          <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+            <svg viewBox="0 0 64 64" className="w-full h-full -rotate-90">
+              <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(255,255,255,0.10)" strokeWidth="6" />
+              <circle
+                cx="32"
+                cy="32"
+                r="26"
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="6"
+                pathLength="100"
+                strokeDasharray={`${pct} 100`}
+                strokeLinecap="round"
+              />
+            </svg>
+            <span className="absolute text-[15px] font-semibold text-white tabular-nums">
+              {pct}<span className="text-[9px] text-[var(--ink-3)]">%</span>
+            </span>
+          </div>
+          <div className="flex-1 flex flex-col gap-1 min-w-0">
+            <svg viewBox={`0 0 ${areaW} ${areaH}`} className="w-full h-[38px]" preserveAspectRatio="none">
+              <polygon points={`0,${areaH} ${polyPts} ${areaW},${areaH}`} fill="rgba(56,189,248,0.18)" />
+              <polyline points={polyPts} fill="none" stroke="#38bdf8" strokeWidth="2" strokeLinejoin="round" />
+            </svg>
+            <div className="text-[10.5px] text-[var(--ink-3)] truncate tabular-nums">
+              {telemetry?.gpuVramTotalMb ? `${vUsedGb} GB of its own memory in use` : 'Shared graphics memory'}
+            </div>
+          </div>
+        </div>
+
+        <div className="leading-tight">
+          <div className="text-[14px] font-semibold text-white truncate">
+            {telemetry?.gpuName || 'Graphics adapter'}
+          </div>
+          <div className="text-[11px] text-[var(--ink-3)] mt-0.5 tabular-nums">
+            {telemetry?.displayInfo || 'Primary display'}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 mt-auto">
+          <div className="oriel-card px-3 py-2.5">
+            <div className="text-[14.5px] font-semibold text-white tabular-nums">{pct}%</div>
+            <div className="text-[10px] text-[var(--ink-3)]">Busy</div>
+          </div>
+          <div className="oriel-card px-3 py-2.5">
+            <div className="text-[13.5px] font-semibold text-white tabular-nums truncate">
+              {telemetry?.gpuVramTotalMb ? `${vUsedGb}/${vTotGb}G` : '—'}
+            </div>
+            <div className="text-[10px] text-[var(--ink-3)]">VRAM</div>
+          </div>
+          <div className="oriel-card px-3 py-2.5">
+            <div className="text-[14.5px] font-semibold text-white tabular-nums">{displayTemp}</div>
+            <div className="text-[10px] text-[var(--ink-3)]">Temp</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // --- SYSTEM: Memory (1:1 Oriel match!) ---
   if (widgetId === 'memory' || widgetId === 'ram-top') {
+    const pct = Math.round(telemetry?.memoryPercent ?? 0);
+    const used = (telemetry?.memoryUsedGb ?? 0).toFixed(1);
+    const free = (telemetry?.memoryFreeGb ?? 0).toFixed(1);
+    const total = (telemetry?.memoryTotalGb ?? 0).toFixed(1);
+    const litCells = Math.round((pct / 100) * 16);
+    const maxAppMb = Math.max(1, ...(telemetry?.topMemoryApps ?? []).map((p) => p.memoryMb));
+
     return (
       <div className="p-4 flex flex-col gap-3 h-full oriel-scroll">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-[14px] font-medium text-white">{meta?.name}</h3>
-            <p className="text-[11px] text-[var(--ink-3)]">
-              {(telemetry?.memoryUsedGb ?? 0).toFixed(1)} / {(telemetry?.memoryTotalGb ?? 0).toFixed(1)} GB
-            </p>
+        <div className="text-[11.5px] text-[var(--ink-2)]">Memory</div>
+
+        {/* LED block matrix + big readout */}
+        <div className="flex items-center gap-3.5">
+          <div className="grid grid-cols-8 gap-[3px] shrink-0">
+            {Array.from({ length: 16 }, (_, i) => (
+              <span
+                key={i}
+                className="w-2.5 h-4 rounded-[3px] transition-colors"
+                style={{ background: i < litCells ? '#e0b86c' : 'rgba(255,255,255,0.12)' }}
+              />
+            ))}
           </div>
-          <span className="text-[24px] font-medium text-white tabular-nums">
-            {Math.round(telemetry?.memoryPercent ?? 0)}%
-          </span>
+          <div className="leading-tight min-w-0">
+            <div className="text-[26px] font-semibold text-white tabular-nums leading-none">
+              {pct}<span className="text-[13px] text-[var(--ink-3)] ml-0.5">%</span>
+            </div>
+            <div className="text-[11px] text-[var(--ink-2)] tabular-nums mt-1">
+              {used} GB of {total} GB
+            </div>
+          </div>
         </div>
-        <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
-          <div className="h-full rounded-full" style={{ width: `${telemetry?.memoryPercent ?? 0}%`, background: 'var(--accent)' }} />
-        </div>
+
+        {/* Segmented bar + legend */}
         <div className="flex flex-col gap-1.5">
-          {(telemetry?.topMemoryApps ?? []).map((p, i) => (
-            <div key={i} className="oriel-card px-3 py-2 flex items-center justify-between text-[12px]">
-              <span className="text-white truncate">{p.name}</span>
-              <span className="text-[var(--ink-2)] tabular-nums">{Math.round(p.memoryMb)} MB</span>
+          <div className="flex h-2.5 rounded-full bg-white/10 overflow-hidden gap-0.5">
+            <div className="h-full rounded-l-full bg-[#e0b86c]" style={{ width: `${pct}%` }} />
+          </div>
+          <div className="flex items-center gap-4 text-[10.5px] tabular-nums">
+            <span className="flex items-center gap-1.5 text-[var(--ink-2)]">
+              <span className="w-2 h-2 rounded-full bg-[#e0b86c]" />
+              In use <strong className="text-white font-medium">{used} GB</strong>
+            </span>
+            <span className="flex items-center gap-1.5 text-[var(--ink-2)]">
+              <span className="w-2 h-2 rounded-full bg-white/25" />
+              Free <strong className="text-white font-medium">{free} GB</strong>
+            </span>
+          </div>
+        </div>
+
+        {/* 2-col stats */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="oriel-card px-3 py-2">
+            <div className="text-[14px] font-semibold text-white tabular-nums">
+              {(telemetry?.memorySwapUsedGb ?? 0).toFixed(1)} of {(telemetry?.memorySwapTotalGb ?? 0).toFixed(1)} GB
+            </div>
+            <div className="text-[10.5px] text-[var(--ink-3)]">Page file used</div>
+          </div>
+          <div className="oriel-card px-3 py-2">
+            <div className="text-[14px] font-semibold text-white tabular-nums">{free} GB</div>
+            <div className="text-[10.5px] text-[var(--ink-3)]">Available now</div>
+          </div>
+        </div>
+
+        {telemetry?.ramInfo && (
+          <div className="text-[11px] text-[var(--ink-3)] tabular-nums">{telemetry.ramInfo}</div>
+        )}
+
+        {/* Top RAM apps */}
+        <div className="flex flex-col gap-1.5">
+          <div className="text-[10.5px] text-[var(--ink-3)]">Using the most</div>
+          {(telemetry?.topMemoryApps ?? []).map((p, i) => {
+            const label = p.memoryMb >= 1024 ? `${(p.memoryMb / 1024).toFixed(1)} GB` : `${Math.round(p.memoryMb)} MB`;
+            return (
+              <div key={i} className="flex items-center gap-2 text-[11.5px]">
+                <span className="text-white truncate flex-1">{p.name}</span>
+                <span className="text-[var(--ink-2)] tabular-nums w-14 text-right">{label}</span>
+                <span className="w-16 h-1.5 rounded-full bg-white/10 overflow-hidden shrink-0">
+                  <span
+                    className="block h-full rounded-full bg-[#e0b86c]"
+                    style={{ width: `${Math.max(4, (p.memoryMb / maxAppMb) * 100)}%` }}
+                  />
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // --- SYSTEM: Temperature (1:1 Oriel match — real hardware sensors only!) ---
+  if (widgetId === 'temp') {
+    const temps = telemetry?.temps ?? [];
+    const warmest = temps.length > 0 ? Math.max(...temps.map((t) => t.celsius)) : null;
+    const fmt = (c: number) => (tempUnit === 'F' ? `${Math.round(c * 1.8 + 32)}°` : `${Math.round(c)}°`);
+    const gaugePct = warmest != null ? Math.min(100, Math.max(10, ((warmest - 20) / 80) * 100)) : 0;
+
+    return (
+      <div className="p-4 flex flex-col gap-3 h-full">
+        <div className="text-[11.5px] text-[var(--ink-2)]">Temperature</div>
+        <div className="flex items-center gap-3.5">
+          <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+            <svg viewBox="0 0 64 64" className="w-full h-full -rotate-90">
+              <circle cx="32" cy="32" r="26" fill="none" stroke="rgba(255,255,255,0.10)" strokeWidth="6" />
+              <circle
+                cx="32"
+                cy="32"
+                r="26"
+                fill="none"
+                stroke="#e0b86c"
+                strokeWidth="6"
+                pathLength="100"
+                strokeDasharray={`${gaugePct} 100`}
+                strokeLinecap="round"
+              />
+            </svg>
+            <span className="absolute text-[15px] font-semibold text-white tabular-nums">
+              {warmest != null ? fmt(warmest) : '—'}
+            </span>
+          </div>
+          <div className="leading-tight">
+            <div className="text-[14px] font-semibold text-white">
+              {warmest != null ? 'At its warmest' : 'No sensor exposed'}
+            </div>
+            <div className="text-[11px] text-[var(--ink-3)] mt-0.5">
+              {temps.length > 0
+                ? `of ${temps.length} ${temps.length === 1 ? 'sensor' : 'sensors'} measured`
+                : 'Motherboard did not expose ACPI sensors'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2.5 mt-1">
+          {temps.map((t, i) => (
+            <div key={i} className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[12px] tabular-nums">
+                <span className="text-[var(--ink-2)] truncate">{t.label}</span>
+                <span className="text-white font-semibold">{fmt(t.celsius)}</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${Math.min(100, Math.max(8, ((t.celsius - 20) / 80) * 100))}%`,
+                    background: t.celsius >= 80 ? '#fb7185' : t.celsius >= 65 ? '#f59e0b' : '#e0b86c',
+                  }}
+                />
+              </div>
             </div>
           ))}
+        </div>
+
+        <div className="text-[10.5px] text-[var(--ink-3)] leading-snug mt-auto">
+          Live readings reported by your PC hardware ({tempUnit === 'F' ? 'Fahrenheit' : 'Celsius'}).
+          {temps.length === 0 ? ' CPU package temps require a kernel sensor driver on desktop Windows.' : ''}
         </div>
       </div>
     );
@@ -347,38 +789,116 @@ export function WidgetPopover({
     );
   }
 
-  // --- SYSTEM: Network / Storage / Uptime / Progress ---
+  // --- SYSTEM: Network (1:1 Oriel match!) ---
   if (widgetId === 'net' || widgetId === 'ping' || widgetId === 'ip') {
+    const rxHist = telemetry?.netRxHistory ?? [];
+    const txHist = telemetry?.netTxHistory ?? [];
+    const maxRx = Math.max(10, ...rxHist);
+    const maxTx = Math.max(10, ...txHist);
+    const fmtSpeed = (kb: number) => (kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB/s` : `${kb.toFixed(1)} KB/s`);
     return (
-      <div className="p-4 flex flex-col gap-3 h-full">
-        <h3 className="text-[14px] font-medium text-white">{meta?.name}</h3>
-        <div className="grid grid-cols-2 gap-2">
-          <div className="oriel-card p-3">
-            <div className="text-[10.5px] text-[var(--ink-3)]">Download</div>
-            <div className="text-[16px] font-medium text-white tabular-nums mt-1">{telemetry?.netRxKbps.toFixed(1) ?? '0.0'} KB/s</div>
+      <div className="p-4 flex flex-col gap-3 h-full oriel-scroll">
+        <div className="text-[11.5px] text-[var(--ink-2)]">Network</div>
+
+        <div className="flex items-center gap-3">
+          <div className="flex flex-col gap-1.5 text-[12px] font-medium tabular-nums w-24 shrink-0">
+            <span className="text-[#5ea8ff]">↓ {fmtSpeed(telemetry?.netRxKbps ?? 0)}</span>
+            <span className="text-[var(--ink-2)]">↑ {fmtSpeed(telemetry?.netTxKbps ?? 0)}</span>
           </div>
-          <div className="oriel-card p-3">
-            <div className="text-[10.5px] text-[var(--ink-3)]">Upload</div>
-            <div className="text-[16px] font-medium text-white tabular-nums mt-1">{telemetry?.netTxKbps.toFixed(1) ?? '0.0'} KB/s</div>
+          <div className="flex-1 flex flex-col gap-1.5">
+            <div className="flex items-end gap-[2px] h-6">
+              {(rxHist.length > 0 ? rxHist : Array(18).fill(0)).map((v, i) => (
+                <div
+                  key={i}
+                  className="flex-1 rounded-[2px] bg-[#5ea8ff] transition-all duration-300"
+                  style={{ height: `${Math.max(14, (v / maxRx) * 100)}%` }}
+                />
+              ))}
+            </div>
+            <div className="flex items-end gap-[2px] h-6">
+              {(txHist.length > 0 ? txHist : Array(18).fill(0)).map((v, i) => (
+                <div
+                  key={i}
+                  className="flex-1 rounded-[2px] bg-white/35 transition-all duration-300"
+                  style={{ height: `${Math.max(14, (v / maxTx) * 100)}%` }}
+                />
+              ))}
+            </div>
           </div>
         </div>
+
+        <div className="leading-tight">
+          <div className="text-[14px] font-semibold text-white">
+            {telemetry?.netAdapter || 'Connected'}
+          </div>
+          <div className="text-[11px] text-[var(--ink-3)] mt-0.5">Live adapter telemetry</div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div className="oriel-card px-3 py-2">
+            <div className="text-[15px] font-semibold text-white tabular-nums">
+              {(telemetry?.netTotalRxGb ?? 0).toFixed(2)} GB
+            </div>
+            <div className="text-[10.5px] text-[var(--ink-3)]">Received since start</div>
+          </div>
+          <div className="oriel-card px-3 py-2">
+            <div className="text-[15px] font-semibold text-white tabular-nums">
+              {(telemetry?.netTotalTxGb ?? 0).toFixed(2)} GB
+            </div>
+            <div className="text-[10.5px] text-[var(--ink-3)]">Sent since start</div>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5 text-[11.5px] tabular-nums">
+          <div className="flex justify-between">
+            <span className="text-[var(--ink-3)]">This PC&apos;s address</span>
+            <span className="text-white font-medium">{telemetry?.netIp || '—'}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[var(--ink-3)]">The router</span>
+            <span className="text-white font-medium">{telemetry?.netGateway || '—'}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[var(--ink-3)]">Name servers</span>
+            <span className="text-white font-medium truncate ml-2">{telemetry?.netDns || '—'}</span>
+          </div>
+        </div>
+
+        <button
+          onClick={() => api.runPowerAction('wifi_settings').catch(() => {})}
+          className="self-start px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/18 text-[11.5px] text-white font-medium cursor-pointer mt-auto"
+        >
+          Open Network settings
+        </button>
       </div>
     );
   }
 
+  // --- APPS & FILES: Storage (1:1 Oriel match!) ---
   if (widgetId === 'disk') {
+    const pct = Math.round(telemetry?.diskPercent ?? 0);
+    const used = telemetry?.diskUsedGb ?? 0;
+    const total = telemetry?.diskTotalGb ?? 0;
+    const free = telemetry?.diskFreeGb ?? Math.max(0, total - used);
     return (
       <div className="p-4 flex flex-col gap-3 h-full">
-        <h3 className="text-[14px] font-medium text-white">Storage</h3>
-        <div className="oriel-card p-4 flex flex-col gap-2">
-          <div className="flex items-baseline justify-between">
-            <span className="text-[26px] font-medium text-white tabular-nums">{Math.round(telemetry?.diskPercent ?? 0)}%</span>
-            <span className="text-[12px] text-[var(--ink-2)] tabular-nums">{telemetry?.diskUsedGb ?? 0} / {telemetry?.diskTotalGb ?? 0} GB</span>
-          </div>
-          <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
-            <div className="h-full rounded-full" style={{ width: `${telemetry?.diskPercent ?? 0}%`, background: 'var(--accent)' }} />
-          </div>
+        <div className="text-[11.5px] text-[var(--ink-2)]">Storage</div>
+        <div className="flex items-baseline justify-between">
+          <span className="text-[12.5px] font-medium text-white">Local Drives</span>
+          <span className="text-[14px] font-semibold text-white tabular-nums">{free} GB free</span>
         </div>
+        <div className="w-full h-2 rounded-full bg-white/12 overflow-hidden">
+          <div className="h-full rounded-full bg-[#e07a47]" style={{ width: `${pct}%` }} />
+        </div>
+        <div className="text-[11px] text-[var(--ink-3)] tabular-nums">
+          {used} GB used of {total} GB, {pct}% full
+        </div>
+        <button
+          onClick={() => api.launchTarget('ms-settings:storagesense').catch(() => {})}
+          className="self-start px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/18 text-[11.5px] text-white font-medium cursor-pointer mt-auto"
+        >
+          Open Storage settings
+        </button>
       </div>
     );
   }

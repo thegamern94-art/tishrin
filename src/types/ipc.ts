@@ -71,17 +71,49 @@ export interface ProcessMetric {
   memoryMb: number;
 }
 
+export interface TempReading {
+  label: string;
+  celsius: number;
+}
+
 export interface TelemetrySnapshot {
   cpuPercent: number;
   cpuHistory: number[];
+  cpuPerCore: number[];
+  cpuName: string;
+  cpuCores: number;
+  cpuThreads: number;
+  cpuMhz: number;
+  processCount: number;
   memoryPercent: number;
   memoryUsedGb: number;
+  memoryFreeGb: number;
   memoryTotalGb: number;
+  memorySwapUsedGb: number;
+  memorySwapTotalGb: number;
+  ramInfo: string;
   diskUsedGb: number;
   diskTotalGb: number;
+  diskFreeGb: number;
   diskPercent: number;
   netRxKbps: number;
   netTxKbps: number;
+  netRxHistory: number[];
+  netTxHistory: number[];
+  netTotalRxGb: number;
+  netTotalTxGb: number;
+  netAdapter: string;
+  netIp: string;
+  netGateway: string;
+  netDns: string;
+  gpuName: string | null;
+  gpuPercent: number | null;
+  gpuHistory: number[];
+  gpuVramUsedMb: number | null;
+  gpuVramTotalMb: number | null;
+  gpuTempC: number | null;
+  displayInfo: string;
+  temps: TempReading[];
   uptimeSecs: number;
   batteryPercent: number | null;
   batteryCharging: boolean;
@@ -276,11 +308,18 @@ export interface AiUsageBucket {
 export interface AiUsageSnapshot {
   provider: string;
   appName: string;
+  appExePath: string | null;
   activeAiApp: string | null;
+  modelName: string | null;
   headline: string;
   sublabel: string;
   remainingPercent: number | null;
   buckets: AiUsageBucket[];
+  sessionsToday: number;
+  tokensTotal: number;
+  tokensIn: number;
+  tokensCached: number;
+  tokensOut: number;
   source: string;
   updatedAt: string;
   error: string | null;

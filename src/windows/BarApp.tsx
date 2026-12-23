@@ -52,6 +52,7 @@ import { formatTimeShort, resolvePillMode } from '../lib/pillQueue';
 import { DynamicPill } from '../components/DynamicPill';
 import { AppGlyph, Sparkline, WindowsLogo } from '../components/Sparkline';
 import { TishrinMascot } from '../components/TishrinMascot';
+import { ConcentricQuotaRing, formatResetCountdown } from '../components/AiUsageRing';
 
 function formatWorldClock(tz: string, now: Date, use24h: boolean): { city: string; time: string } {
   const city = tz.split('/').pop()?.replace(/_/g, ' ') || tz;
@@ -452,36 +453,45 @@ export function BarApp() {
         );
       case 'ai_usage':
       case 'ai': {
-        const rem = aiUsage?.remainingPercent;
-        const pctColor =
-          rem == null
-            ? 'var(--ink-2)'
-            : rem >= 50
-              ? '#34d399'
-              : rem >= 20
-                ? '#f59e0b'
-                : '#fb7185';
+        const weeklyB = aiUsage?.buckets?.find((b) => b.label === 'Weekly');
+        const fiveHrB = aiUsage?.buckets?.find((b) => b.label === '5h');
+        const wPct = weeklyB ? Math.round(weeklyB.remainingPercent) : null;
+        const hPct = fiveHrB ? Math.round(fiveHrB.remainingPercent) : null;
+        const cd = formatResetCountdown(fiveHrB?.resetTime);
         return (
           <button
             key={rawId}
             onMouseEnter={() => setInteractive(true)}
             onClick={(e) => openFromEl('widget', e, 'ai_usage')}
-            className={`${pillCls} gap-2`}
+            className={`${pillCls} gap-1.5 px-2.5`}
             title={
               aiUsage
                 ? `${aiUsage.appName} — ${aiUsage.headline} (${aiUsage.sublabel})`
                 : 'AI Usage & Quota'
             }
           >
-            <Sparkles size={13} style={{ color: pctColor }} />
-            <span className="text-white">{aiUsage?.headline || 'AI'}</span>
-            {rem != null && (
-              <span className="w-9 h-1.5 rounded-full bg-white/14 overflow-hidden hidden sm:inline-flex">
-                <span
-                  className="h-full rounded-full transition-all"
-                  style={{ width: `${Math.max(4, Math.min(100, rem))}%`, background: pctColor }}
-                />
-              </span>
+            <span className="w-[18px] h-[18px] rounded-[5px] bg-white/95 flex items-center justify-center overflow-hidden shrink-0">
+              {aiUsage?.appExePath ? (
+                <AppGlyph path={aiUsage.appExePath} name={aiUsage.appName} size={14} />
+              ) : (
+                <Sparkles size={11} className="text-sky-600" />
+              )}
+            </span>
+            <span className="text-white font-semibold">{hPct != null ? `${hPct}%` : aiUsage?.headline || 'AI'}</span>
+            {cd && <span className="text-[var(--ink-2)] hidden xl:inline">{cd}</span>}
+            {(wPct != null || hPct != null) && (
+              <ConcentricQuotaRing
+                size={18}
+                stroke={2.5}
+                outerPct={wPct ?? 0}
+                innerPct={hPct ?? 0}
+                outerColor="#2488ff"
+                innerColor="#7ec2ff"
+                mini
+              />
+            )}
+            {wPct != null && (
+              <span className="text-[var(--ink-2)] hidden 2xl:inline">7d {wPct}%</span>
             )}
           </button>
         );

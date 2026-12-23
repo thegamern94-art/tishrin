@@ -1,6 +1,9 @@
 use crate::models::{AiUsageBucket, AiUsageSnapshot};
 use crate::win32::windows::list_windows;
+use chrono::{DateTime, Local, Utc};
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::process::Command;
 
 #[cfg(windows)]
@@ -9,7 +12,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-fn detect_open_ai_app() -> Option<String> {
+fn detect_open_ai_app() -> (Option<String>, Option<String>) {
     let wins = list_windows(false);
     let targets = [
         ("antigravity", "Antigravity"),
@@ -25,11 +28,12 @@ fn detect_open_ai_app() -> Option<String> {
         let hay = format!("{} {} {}", w.app_name, w.title, w.exe_path).to_lowercase();
         for (needle, label) in targets {
             if hay.contains(needle) {
-                return Some(label.to_string());
+                let exe = if !w.exe_path.trim().is_empty() { Some(w.exe_path) } else { None };
+                return (Some(label.to_string()), exe);
             }
         }
     }
-    None
+    (None, None)
 }
 
 fn find_agy_bin() -> Option<String> {
@@ -40,6 +44,93 @@ fn find_agy_bin() -> Option<String> {
         }
     }
     Some("agy".into())
+}
+
+#[derive(Default, Debug, Clone)]
+pub struct LocalTokenStats {
+    pub sessions_today: u32,
+    pub tokens_in: u64,
+    pub tokens_cached: u64,
+    pub tokens_out: u64,
+    pub last_model: Option<String>,
+}
+
+/// Sums exact token fields logged in Antigravity's local transcript.jsonl files for today.
+pub fn scan_antigravity_tokens_today() -> LocalTokenStats {
+    let mut stats = LocalTokenStats::default();
+    let Some(home) = dirs::home_dir() else {
+        return stats;
+    };
+    let brain = home.join(".gemini").join("antigravity").join("brain");
+    let Ok(entries) = std::fs::read_dir(&brain) else {
+        return stats;
+    };
+    let today = Local::now().date_naive();
+
+    for entry in entries.flatten() {
+        let tpath = entry.path().join(".system_generated").join("logs").join("transcript.jsonl");
+        if !tpath.is_file() {
+            continue;
+        }
+        // Quick mtime filter so we don't open old conversations
+        if let Ok(meta) = std::fs::metadata(&tpath) {
+            if let Ok(mod_t) = meta.modified() {
+                let dt: DateTime<Local> = mod_t.into();
+                if dt.date_naive() < today {
+                    continue;
+                }
+            }
+        }
+        if accumulate_transcript_tokens(&tpath, today, &mut stats) {
+            stats.sessions_today += 1;
+        }
+    }
+    stats
+}
+
+fn accumulate_transcript_tokens(
+    path: &Path,
+    today: chrono::NaiveDate,
+    stats: &mut LocalTokenStats,
+) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let reader = BufReader::new(file);
+    let mut touched_today = false;
+    for line in reader.lines().map_while(Result::ok) {
+        if !line.contains("\"input_tokens\"")
+            && !line.contains("\"output_tokens\"")
+            && !line.contains("\"cache_read_tokens\"")
+        {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if let Some(ts) = v.get("created_at").and_then(|x| x.as_str()) {
+            if let Ok(dt) = DateTime::parse_from_rfc3339(ts) {
+                if dt.with_timezone(&Local).date_naive() != today {
+                    continue;
+                }
+            }
+        }
+        let tin = v.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+        let tcache = v.get("cache_read_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+        let tout = v.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0);
+        if tin > 0 || tcache > 0 || tout > 0 {
+            touched_today = true;
+            stats.tokens_in += tin;
+            stats.tokens_cached += tcache;
+            stats.tokens_out += tout;
+            if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
+                if !m.trim().is_empty() {
+                    stats.last_model = Some(m.to_string());
+                }
+            }
+        }
+    }
+    touched_today
 }
 
 pub fn parse_agy_usage_json(raw: &str) -> Option<(Vec<AiUsageBucket>, String)> {
@@ -99,12 +190,16 @@ fn fetch_antigravity_usage() -> Result<(Vec<AiUsageBucket>, String), String> {
 }
 
 pub async fn fetch_ai_usage(api_keys: &HashMap<String, String>) -> AiUsageSnapshot {
-    let active_ai_app = detect_open_ai_app();
-    let updated_at = chrono::Local::now().format("%H:%M").to_string();
+    let (active_ai_app, app_exe_path) = detect_open_ai_app();
+    let updated_at = Local::now().format("%H:%M").to_string();
 
-    // 1. Official Antigravity CLI (`/usage`) — zero tokens burned, exact live 5h & weekly plan limits
-    let agy_res = tokio::task::spawn_blocking(fetch_antigravity_usage).await;
-    if let Ok(Ok((buckets, group_name))) = agy_res {
+    // Scan local Antigravity token logs & official `agy /usage` concurrently
+    let tokens_task = tokio::task::spawn_blocking(scan_antigravity_tokens_today);
+    let agy_task = tokio::task::spawn_blocking(fetch_antigravity_usage);
+    let local_stats = tokens_task.await.unwrap_or_default();
+    let tokens_total = local_stats.tokens_in + local_stats.tokens_cached + local_stats.tokens_out;
+
+    if let Ok(Ok((buckets, group_name))) = agy_task.await {
         let primary = buckets
             .iter()
             .find(|b| b.label == "5h")
@@ -112,39 +207,54 @@ pub async fn fetch_ai_usage(api_keys: &HashMap<String, String>) -> AiUsageSnapsh
         let secondary = buckets.iter().find(|b| b.label == "Weekly");
         let rem = primary.map(|b| b.remaining_percent);
         let headline = match primary {
-            Some(b) => format!("{}% {}", b.remaining_percent.round() as u32, b.label),
-            None => "Antigravity".into(),
+            Some(b) => format!("{}%", b.remaining_percent.round() as u32),
+            None => "AI".into(),
         };
         let sublabel = match secondary {
             Some(b) => format!("{}% wk · {}", b.remaining_percent.round() as u32, group_name),
             None => group_name.clone(),
         };
+        let _ = Utc::now();
         return AiUsageSnapshot {
             provider: "antigravity".into(),
             app_name: active_ai_app.clone().unwrap_or_else(|| "Antigravity".into()),
+            app_exe_path,
             active_ai_app,
+            model_name: local_stats.last_model,
             headline,
             sublabel,
             remaining_percent: rem,
             buckets,
+            sessions_today: local_stats.sessions_today,
+            tokens_total,
+            tokens_in: local_stats.tokens_in,
+            tokens_cached: local_stats.tokens_cached,
+            tokens_out: local_stats.tokens_out,
             source: "agy /usage".into(),
             updated_at,
             error: None,
         };
     }
 
-    // 2. Fallback: DeepSeek live API balance if configured in Settings -> Connectors
+    // Fallback: DeepSeek live API balance if configured in Settings -> Connectors
     if let Some(key) = api_keys.get("deepseek").filter(|k| !k.trim().is_empty()) {
         let data = super::connectors::fetch_connector_data("deepseek", key).await;
         if data.ok {
             return AiUsageSnapshot {
                 provider: "deepseek".into(),
                 app_name: "DeepSeek".into(),
+                app_exe_path,
                 active_ai_app,
+                model_name: None,
                 headline: data.headline,
                 sublabel: data.subtitle,
                 remaining_percent: None,
                 buckets: Vec::new(),
+                sessions_today: local_stats.sessions_today,
+                tokens_total,
+                tokens_in: local_stats.tokens_in,
+                tokens_cached: local_stats.tokens_cached,
+                tokens_out: local_stats.tokens_out,
                 source: "DeepSeek API".into(),
                 updated_at,
                 error: None,
@@ -155,11 +265,18 @@ pub async fn fetch_ai_usage(api_keys: &HashMap<String, String>) -> AiUsageSnapsh
     AiUsageSnapshot {
         provider: "none".into(),
         app_name: active_ai_app.clone().unwrap_or_else(|| "AI Usage".into()),
+        app_exe_path,
         active_ai_app,
+        model_name: local_stats.last_model,
         headline: "Not linked".into(),
         sublabel: "Sign in with agy CLI or add an API key".into(),
         remaining_percent: None,
         buckets: Vec::new(),
+        sessions_today: local_stats.sessions_today,
+        tokens_total,
+        tokens_in: local_stats.tokens_in,
+        tokens_cached: local_stats.tokens_cached,
+        tokens_out: local_stats.tokens_out,
         source: "none".into(),
         updated_at,
         error: Some("Run `agy` to sign in, or add a DeepSeek key in Settings → Connectors.".into()),
@@ -180,5 +297,22 @@ mod tests {
         assert!((buckets[0].remaining_percent - 28.97).abs() < 0.2);
         assert_eq!(buckets[1].label, "5h");
         assert!((buckets[1].remaining_percent - 24.19).abs() < 0.2);
+    }
+
+    #[test]
+    fn scans_local_token_counts_from_transcript() {
+        let tmp = std::env::temp_dir().join(format!("tishrin_tok_test_{}.jsonl", uuid::Uuid::new_v4()));
+        let now_rfc = Local::now().to_rfc3339();
+        let line1 = format!(r#"{{"created_at":"{now_rfc}","model":"gemini-4-neon","input_tokens":1200,"cache_read_tokens":5000,"output_tokens":300}}"#);
+        let line2 = format!(r#"{{"created_at":"{now_rfc}","input_tokens":800,"cache_read_tokens":0,"output_tokens":150}}"#);
+        std::fs::write(&tmp, format!("{line1}\n{line2}\n")).unwrap();
+        let mut stats = LocalTokenStats::default();
+        let touched = accumulate_transcript_tokens(&tmp, Local::now().date_naive(), &mut stats);
+        let _ = std::fs::remove_file(&tmp);
+        assert!(touched);
+        assert_eq!(stats.tokens_in, 2000);
+        assert_eq!(stats.tokens_cached, 5000);
+        assert_eq!(stats.tokens_out, 450);
+        assert_eq!(stats.last_model.as_deref(), Some("gemini-4-neon"));
     }
 }
