@@ -286,6 +286,31 @@ pub struct WallpaperEntry {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AiUsageBucket {
+    pub label: String,
+    pub name: String,
+    pub remaining_percent: f32,
+    pub reset_time: Option<String>,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiUsageSnapshot {
+    pub provider: String,
+    pub app_name: String,
+    pub active_ai_app: Option<String>,
+    pub headline: String,
+    pub sublabel: String,
+    pub remaining_percent: Option<f32>,
+    pub buckets: Vec<AiUsageBucket>,
+    pub source: String,
+    pub updated_at: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GithubSummary {
     pub username: String,
     pub commits_today: u32,

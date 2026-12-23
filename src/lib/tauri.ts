@@ -99,11 +99,14 @@ export const api = {
     safeInvoke<WallpaperEntry[]>('search_fine_art', { query, page }, []),
   searchWallpapers: (query: string, category: string, sorting: string, page = 1) =>
     safeInvoke<WallpaperEntry[]>('search_wallpapers', { query, category, sorting, page }, []),
+  listWallpaperHistory: () => safeInvoke<WallpaperEntry[]>('list_wallpaper_history', undefined, []),
   applyWallpaper: (id: string, url: string) => safeInvoke<ThemePalette>('apply_wallpaper', { id, url }),
   restorePreviousWallpaper: () => safeInvoke<ThemePalette>('restore_previous_wallpaper'),
   getHeadlines: (source: string, customUrl: string) =>
     safeInvoke<HeadlineItem[]>('get_headlines', { source, customUrl }, []),
   getGithubSummary: () => safeInvoke<GithubSummary>('get_github_summary'),
+  getAiUsage: () =>
+    safeInvoke<import('../types/ipc').AiUsageSnapshot>('get_ai_usage'),
   getCryptoQuotes: () => safeInvoke<MarketQuote[]>('get_crypto_quotes', undefined, []),
   openPanel: (panel: string, widgetId?: string, anchorX?: number, anchorWidth?: number) =>
     safeInvoke<void>('open_panel', { panel, widgetId, anchorX, anchorWidth }),

@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
+  AiUsageSnapshot,
   AppConfig,
   GithubSummary,
   HeadlineItem,
@@ -22,7 +23,7 @@ import type {
   TodoItem,
   WeatherData,
 } from '../../types/ipc';
-import { api } from '../../lib/tauri';
+import { api, safeEmit } from '../../lib/tauri';
 import { DAILY_QUOTES, WIDGET_CATALOG } from '../../lib/widgets';
 import { formatBytes, formatClock } from '../../lib/pillQueue';
 import { Sparkline } from '../Sparkline';
@@ -69,6 +70,8 @@ export function WidgetPopover({
   const [headlines, setHeadlines] = useState<HeadlineItem[]>([]);
   const [rssSource, setRssSource] = useState('hn');
   const [github, setGithub] = useState<GithubSummary | null>(null);
+  const [aiUsage, setAiUsage] = useState<AiUsageSnapshot | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
   const [crypto, setCrypto] = useState<MarketQuote[]>([]);
   const [quoteIdx, setQuoteIdx] = useState(() => new Date().getDate() % DAILY_QUOTES.length);
   const [copied, setCopied] = useState(false);
@@ -122,6 +125,14 @@ export function WidgetPopover({
     if (widgetId.startsWith('github')) {
       api.getGithubSummary().then(setGithub).catch(() => {});
     }
+    if (widgetId === 'ai_usage' || widgetId === 'ai' || widgetId === 'gemini') {
+      setAiLoading(true);
+      api
+        .getAiUsage()
+        .then(setAiUsage)
+        .catch(() => {})
+        .finally(() => setAiLoading(false));
+    }
     if (widgetId === 'coins') {
       api.getCryptoQuotes().then(setCrypto).catch(() => {});
     }
@@ -140,6 +151,93 @@ export function WidgetPopover({
   };
 
   const tempUnit = config?.temperatureUnit ?? 'C';
+
+  // --- AI: Live Plan Usage & Open AI App ---
+  if (widgetId === 'ai_usage' || widgetId === 'ai' || widgetId === 'gemini') {
+    const refreshAi = async () => {
+      setAiLoading(true);
+      try {
+        const snap = await api.getAiUsage();
+        setAiUsage(snap);
+        safeEmit('ai:refresh').catch(() => {});
+      } finally {
+        setAiLoading(false);
+      }
+    };
+    const barColor = (pct: number) =>
+      pct >= 50 ? '#34d399' : pct >= 20 ? '#f59e0b' : '#fb7185';
+    return (
+      <div className="p-4 flex flex-col gap-3 h-full oriel-scroll">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-[14.5px] font-medium text-white flex items-center gap-2">
+              {aiUsage?.appName || 'AI Usage'}
+              {aiUsage?.activeAiApp && (
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
+                  Open
+                </span>
+              )}
+            </h3>
+            <p className="text-[11px] text-[var(--ink-3)]">
+              {aiUsage?.sublabel || (aiLoading ? 'Checking live quota…' : 'Live plan usage & limits')}
+            </p>
+          </div>
+          <button
+            onClick={refreshAi}
+            className="w-7 h-7 rounded-full bg-white/8 hover:bg-white/16 flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer shrink-0"
+            title="Refresh live quota"
+          >
+            <RefreshCw size={13} className={aiLoading ? 'animate-spin' : ''} />
+          </button>
+        </div>
+
+        {aiUsage?.buckets && aiUsage.buckets.length > 0 ? (
+          <div className="flex flex-col gap-2.5">
+            {aiUsage.buckets.map((b, i) => {
+              const pct = Math.max(0, Math.min(100, Math.round(b.remainingPercent)));
+              return (
+                <div key={i} className="oriel-card p-3.5 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12.5px] font-medium text-white">{b.name}</span>
+                    <span
+                      className="text-[15px] font-semibold tabular-nums"
+                      style={{ color: barColor(pct) }}
+                    >
+                      {pct}%
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{ width: `${pct}%`, background: barColor(pct) }}
+                    />
+                  </div>
+                  {(b.description || b.resetTime) && (
+                    <div className="text-[10.5px] text-[var(--ink-3)] leading-snug">
+                      {b.description || `Resets ${new Date(b.resetTime!).toLocaleString()}`}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="oriel-card p-3.5 text-[12px] text-[var(--ink-2)] leading-relaxed">
+            {aiLoading
+              ? 'Reading live plan usage from agy /usage…'
+              : aiUsage?.error || 'No live quota source connected.'}
+          </div>
+        )}
+
+        <div className="mt-auto pt-1 flex items-center justify-between text-[10.5px] text-[var(--ink-3)]">
+          <span>
+            Source: <code className="text-white/75">{aiUsage?.source || 'agy /usage'}</code>
+          </span>
+          {aiUsage?.updatedAt && <span>Updated {aiUsage.updatedAt}</span>}
+        </div>
+      </div>
+    );
+  }
 
   // --- SYSTEM: CPU ---
   if (widgetId === 'cpu' || widgetId === 'cpu-top' || widgetId === 'gpu') {

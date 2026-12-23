@@ -61,6 +61,8 @@ export interface AppConfig {
   qcShowVolume: boolean;
   qcBatteryMode: 'auto' | 'show' | 'hide';
   qcActions: string[];
+  aiUsageMigrated?: boolean;
+  wallpaperHistory?: string[];
 }
 
 export interface ProcessMetric {
@@ -261,6 +263,27 @@ export interface WallpaperEntry {
   resolution: string;
   thumbUrl: string;
   fullUrl: string;
+}
+
+export interface AiUsageBucket {
+  label: string;
+  name: string;
+  remainingPercent: number;
+  resetTime: string | null;
+  description: string | null;
+}
+
+export interface AiUsageSnapshot {
+  provider: string;
+  appName: string;
+  activeAiApp: string | null;
+  headline: string;
+  sublabel: string;
+  remainingPercent: number | null;
+  buckets: AiUsageBucket[];
+  source: string;
+  updatedAt: string;
+  error: string | null;
 }
 
 export interface GithubSummary {

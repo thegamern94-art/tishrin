@@ -77,6 +77,10 @@ pub struct AppConfig {
     pub qc_battery_mode: String, // "auto" | "show" | "hide"
     #[serde(default = "default_qc_actions")]
     pub qc_actions: Vec<String>,
+    #[serde(default)]
+    pub ai_usage_migrated: bool,
+    #[serde(default)]
+    pub wallpaper_history: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -101,7 +105,7 @@ impl Default for AppConfig {
             ],
             right_widgets: vec![
                 "wallpaper".into(),
-                "github".into(),
+                "ai_usage".into(),
                 "world_clock".into(),
             ],
             pinned_apps: vec![
@@ -151,6 +155,8 @@ impl Default for AppConfig {
             qc_show_volume: true,
             qc_battery_mode: default_auto(),
             qc_actions: default_qc_actions(),
+            ai_usage_migrated: true,
+            wallpaper_history: Vec::new(),
         }
     }
 }
@@ -169,7 +175,21 @@ pub fn config_path() -> PathBuf {
 pub fn load_config() -> AppConfig {
     let path = config_path();
     if let Ok(raw) = fs::read_to_string(&path) {
-        if let Ok(cfg) = serde_json::from_str::<AppConfig>(&raw) {
+        if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&raw) {
+            if !cfg.ai_usage_migrated {
+                let mut replaced = false;
+                for w in cfg.right_widgets.iter_mut() {
+                    if w == "github" {
+                        *w = "ai_usage".into();
+                        replaced = true;
+                    }
+                }
+                if !replaced && !cfg.right_widgets.iter().any(|w| w == "ai_usage") {
+                    cfg.right_widgets.insert(0, "ai_usage".into());
+                }
+                cfg.ai_usage_migrated = true;
+                let _ = save_config(&cfg);
+            }
             return cfg;
         }
     }

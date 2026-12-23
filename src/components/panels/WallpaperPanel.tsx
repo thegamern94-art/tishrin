@@ -4,8 +4,7 @@ import type { WallpaperEntry } from '../../types/ipc';
 import { api, applyThemePalette } from '../../lib/tauri';
 
 const WH_CATEGORIES = ['Top', 'New', 'Nature', 'Mountain', 'Ocean', 'Forest', 'Space', 'City', 'Architecture', 'Anime'];
-const ART_CATEGORIES = ['Landscape', 'Impressionism', 'Ocean', 'Forest', 'Night', 'Van Gogh', 'Monet', 'Hokusai'];
-type SourceMode = 'wallhaven' | 'fineart';
+type SourceMode = 'wallhaven' | 'history';
 
 export function WallpaperPanel() {
   const [source, setSource] = useState<SourceMode>('wallhaven');
@@ -33,15 +32,23 @@ export function WallpaperPanel() {
     setLoading(true);
     setStatus('');
     try {
-      const list =
-        nextSource === 'fineart'
-          ? await api.searchFineArt(nextQuery.trim() || nextCategory, nextPage)
-          : await api.searchWallpapers(nextQuery, nextCategory, sorting, nextPage);
-      setItems((prev) => (append ? [...prev, ...list] : list));
-      setPage(nextPage);
-      if (!append && list.length === 0) setStatus('No results found.');
+      if (nextSource === 'history') {
+        const list = await api.listWallpaperHistory();
+        const q = nextQuery.trim().toLowerCase();
+        const filtered = q
+          ? list.filter((w) => w.title.toLowerCase().includes(q) || w.fullUrl.toLowerCase().includes(q))
+          : list;
+        setItems(filtered);
+        setPage(1);
+        if (filtered.length === 0) setStatus('No previously used wallpapers saved yet.');
+      } else {
+        const list = await api.searchWallpapers(nextQuery, nextCategory, sorting, nextPage);
+        setItems((prev) => (append ? [...prev, ...list] : list));
+        setPage(nextPage);
+        if (!append && list.length === 0) setStatus('No results found.');
+      }
     } catch (e) {
-      setStatus(`Could not reach ${nextSource === 'fineart' ? 'Art Institute API' : 'Wallhaven'}: ${String(e)}`);
+      setStatus(`Could not load wallpapers: ${String(e)}`);
     } finally {
       setLoading(false);
     }
@@ -56,13 +63,14 @@ export function WallpaperPanel() {
 
   const switchSource = (next: SourceMode) => {
     setSource(next);
-    setCategory(next === 'fineart' ? 'Landscape' : 'Top');
+    setQuery('');
+    setCategory('Top');
     setPage(1);
   };
 
   const apply = async (w: WallpaperEntry) => {
     setApplyingId(w.id);
-    setStatus(`Downloading ${w.title}…`);
+    setStatus(`Applying ${w.title}…`);
     try {
       const pal = await api.applyWallpaper(w.id, w.fullUrl);
       applyThemePalette(pal);
@@ -85,8 +93,7 @@ export function WallpaperPanel() {
           await apply(list[0]);
         }
       } else {
-        const randomPage = 1 + Math.floor(Math.random() * 5);
-        const list = await api.searchFineArt(query.trim() || category, randomPage);
+        const list = await api.listWallpaperHistory();
         if (list.length > 0) {
           setItems(list);
           await apply(list[Math.floor(Math.random() * list.length)]);
@@ -107,7 +114,7 @@ export function WallpaperPanel() {
     }
   };
 
-  const chips = source === 'fineart' ? ART_CATEGORIES : WH_CATEGORIES;
+  const chips = source === 'history' ? [] : WH_CATEGORIES;
 
   return (
     <div className="p-4 flex flex-col gap-3 h-full">
@@ -117,7 +124,7 @@ export function WallpaperPanel() {
           <p className="text-[11px] text-[var(--ink-3)]">
             {source === 'wallhaven'
               ? 'Live from Wallhaven.cc — every pill follows its colours.'
-              : 'Live public-domain Art Institute of Chicago archive.'}
+              : 'All wallpapers you’ve used before — click to switch back.'}
           </p>
         </div>
         <div className="flex items-center gap-0.5 bg-white/6 p-0.5 rounded-full shrink-0">
@@ -132,14 +139,14 @@ export function WallpaperPanel() {
             Wallhaven
           </button>
           <button
-            onClick={() => switchSource('fineart')}
+            onClick={() => switchSource('history')}
             className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors"
             style={{
-              background: source === 'fineart' ? 'var(--accent)' : 'transparent',
-              color: source === 'fineart' ? 'var(--accent-ink)' : 'var(--ink-2)',
+              background: source === 'history' ? 'var(--accent)' : 'transparent',
+              color: source === 'history' ? 'var(--accent-ink)' : 'var(--ink-2)',
             }}
           >
-            Fine Art
+            History
           </button>
         </div>
       </div>
@@ -153,7 +160,7 @@ export function WallpaperPanel() {
           placeholder={
             source === 'wallhaven'
               ? 'Search Wallhaven (e.g. misty forest, cyberpunk, minimalist)'
-              : 'Search museum archive (e.g. Monet, Japan, sea)'
+              : 'Filter previously used wallpapers…'
           }
           className="flex-1 bg-transparent text-[12.5px] text-white placeholder:text-[var(--ink-3)] outline-none"
         />
@@ -161,24 +168,26 @@ export function WallpaperPanel() {
       </div>
 
       {/* Category chips */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0 pb-0.5">
-        {chips.map((c) => (
-          <button
-            key={c}
-            onClick={() => {
-              setQuery('');
-              setCategory(c);
-            }}
-            className="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer"
-            style={{
-              background: category === c ? 'var(--accent)' : 'rgba(255,255,255,0.07)',
-              color: category === c ? 'var(--accent-ink)' : 'var(--ink-2)',
-            }}
-          >
-            {c}
-          </button>
-        ))}
-      </div>
+      {chips.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0 pb-0.5">
+          {chips.map((c) => (
+            <button
+              key={c}
+              onClick={() => {
+                setQuery('');
+                setCategory(c);
+              }}
+              className="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer"
+              style={{
+                background: category === c ? 'var(--accent)' : 'rgba(255,255,255,0.07)',
+                color: category === c ? 'var(--accent-ink)' : 'var(--ink-2)',
+              }}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* 3-col Thumbnail Grid */}
       <div className="flex-1 min-h-0 oriel-scroll grid grid-cols-3 auto-rows-max gap-2.5 pr-1">
@@ -209,13 +218,13 @@ export function WallpaperPanel() {
           </button>
         ))}
 
-        {items.length > 0 && (
+        {source === 'wallhaven' && items.length > 0 && (
           <button
             onClick={() => loadWallpapers(source, query, category, page + 1, 'toplist', true)}
             disabled={loading}
             className="col-span-3 py-2 rounded-xl bg-white/6 hover:bg-white/12 text-[11.5px] font-medium text-[var(--ink-2)] hover:text-white cursor-pointer"
           >
-            {loading ? 'Loading…' : `Load more from ${source === 'fineart' ? 'Art Institute' : 'Wallhaven'}`}
+            {loading ? 'Loading…' : 'Load more from Wallhaven'}
           </button>
         )}
       </div>

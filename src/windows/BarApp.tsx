@@ -1,17 +1,41 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   Battery,
   BatteryCharging,
+  Bell,
+  BellOff,
+  CheckSquare,
+  Clock,
   Cloud,
+  Coffee,
+  Coins,
   Cpu,
+  FolderOpen,
+  Gauge,
   Github,
+  Globe,
   HardDrive,
   Image as ImageIcon,
+  Keyboard,
   MemoryStick,
+  Minimize2,
+  Moon,
+  Palette,
+  Scissors,
+  Search,
   SlidersHorizontal,
+  Sparkles,
+  StickyNote,
+  SunMoon,
+  Timer,
+  Trash2,
+  Wifi,
+  LayoutGrid,
 } from 'lucide-react';
 import type {
   ActiveTimer,
+  AiUsageSnapshot,
   AppConfig,
   BluetoothDevice,
   GithubSummary,
@@ -52,6 +76,9 @@ export function BarApp() {
   const [media, setMedia] = useState<MediaState | null>(null);
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [github, setGithub] = useState<GithubSummary | null>(null);
+  const [aiUsage, setAiUsage] = useState<AiUsageSnapshot | null>(null);
+  const [awakeOn, setAwakeOn] = useState(false);
+  const [dndOn, setDndOn] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [toast, setToast] = useState<NotificationItem | null>(null);
   const [activeOtp, setActiveOtp] = useState<NotificationItem | null>(null);
@@ -73,7 +100,11 @@ export function BarApp() {
     api.getTelemetry().then(setTelemetry).catch(() => {});
     api.getMedia().then(setMedia).catch(() => {});
     api.getGithubSummary().then(setGithub).catch(() => {});
+    api.getAiUsage().then(setAiUsage).catch(() => {});
     api.listTaskbarPinned().then(setTaskbarPinned).catch(() => {});
+    const aiInterval = window.setInterval(() => {
+      api.getAiUsage().then(setAiUsage).catch(() => {});
+    }, 3 * 60 * 1000);
 
     const unsubs: Array<() => void> = [];
     safeListen<AppConfig>('config:updated', setConfig).then((u) => unsubs.push(u));
@@ -105,6 +136,9 @@ export function BarApp() {
         return { ...prev, running: !prev.running };
       });
     }).then((u) => unsubs.push(u));
+    safeListen<void>('ai:refresh', () => {
+      api.getAiUsage().then(setAiUsage).catch(() => {});
+    }).then((u) => unsubs.push(u));
     safeListen<void>('hotkey:search', () => {
       api.openPanel('search', undefined, window.innerWidth / 2, 0);
     }).then((u) => unsubs.push(u));
@@ -132,6 +166,7 @@ export function BarApp() {
     }).then((u) => unsubs.push(u));
 
     return () => {
+      window.clearInterval(aiInterval);
       unsubs.forEach((u) => u());
     };
   }, []);
@@ -231,9 +266,548 @@ export function BarApp() {
   const tempUnit = config?.temperatureUnit ?? 'C';
   const tempVal = weather ? (tempUnit === 'F' ? `${weather.tempF}°` : `${weather.tempC}°`) : '--°';
   const leftWidgets = config?.leftWidgets ?? ['memory', 'cpu', 'battery', 'status'];
-  const rightWidgets = config?.rightWidgets ?? ['wallpaper', 'github', 'world_clock'];
+  const rightWidgets = config?.rightWidgets ?? ['wallpaper', 'ai_usage', 'world_clock'];
   const pinnedApps = config?.pinnedApps ?? [];
   const primaryWorldClock = formatWorldClock(config?.worldClocks?.[0] ?? 'Europe/London', now, use24h);
+
+  const dayPct = Math.round(((now.getHours() * 60 + now.getMinutes()) / 1440) * 100);
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const monthPct = Math.round((now.getDate() / daysInMonth) * 100);
+  const startOfYear = new Date(now.getFullYear(), 0, 1).getTime();
+  const yearPct = Math.round(((now.getTime() - startOfYear) / (365.25 * 86400_000)) * 100);
+
+  const renderBarWidget = (rawId: string) => {
+    const id = rawId === 'storage' ? 'disk' : rawId === 'world_clock' ? 'clocks' : rawId;
+    const pillCls =
+      'oriel-pill h-9 rounded-full px-3 flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums whitespace-nowrap cursor-pointer shrink-0';
+    const iconPillCls =
+      'oriel-pill oriel-dock-icon h-9 w-9 rounded-full flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer shrink-0';
+
+    switch (id) {
+      case 'memory':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'memory')}
+            className={pillCls}
+            title="Memory"
+          >
+            <MemoryStick size={13} className="text-[var(--ink-2)]" />
+            <span className="text-white">{Math.round(telemetry?.memoryPercent ?? 0)}%</span>
+            <span className="text-[var(--ink-2)] hidden xl:inline">
+              {(telemetry?.memoryUsedGb ?? 0).toFixed(1)} GB
+            </span>
+            <span className="w-8 h-1 rounded-full bg-white/15 overflow-hidden hidden lg:inline-flex">
+              <span
+                className="h-full rounded-full transition-all duration-500"
+                style={{
+                  width: `${Math.min(100, telemetry?.memoryPercent ?? 0)}%`,
+                  background: 'var(--accent)',
+                }}
+              />
+            </span>
+          </button>
+        );
+      case 'cpu':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'cpu')}
+            className={pillCls}
+            title="Processor"
+          >
+            <Cpu size={13} className="text-[var(--ink-2)]" />
+            <span className="text-white">{Math.round(telemetry?.cpuPercent ?? 0)}%</span>
+            <Sparkline data={telemetry?.cpuHistory ?? []} />
+          </button>
+        );
+      case 'gpu':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'gpu')}
+            className={pillCls}
+            title="Graphics"
+          >
+            <Gauge size={13} className="text-[var(--ink-2)]" />
+            <span className="text-white">GPU</span>
+          </button>
+        );
+      case 'battery':
+        if (telemetry?.batteryPercent == null) return null;
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('quick_settings', e)}
+            className={pillCls}
+            title="Battery"
+          >
+            {telemetry.batteryCharging ? (
+              <BatteryCharging size={13} className="text-emerald-400" />
+            ) : (
+              <Battery size={13} className="text-[var(--ink-2)]" />
+            )}
+            <span className="text-white">{telemetry.batteryPercent}%</span>
+          </button>
+        );
+      case 'disk':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'disk')}
+            className={pillCls}
+            title="Storage"
+          >
+            <HardDrive size={13} className="text-[var(--ink-2)]" />
+            <span className="text-white">{Math.round(telemetry?.diskPercent ?? 0)}%</span>
+          </button>
+        );
+      case 'net':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'net')}
+            className={pillCls}
+            title="Network"
+          >
+            <Wifi size={13} className="text-[var(--ink-2)]" />
+            <span className="text-white">{Math.round(telemetry?.netRxKbps ?? 0)} KB/s</span>
+          </button>
+        );
+      case 'uptime': {
+        const hrs = Math.floor((telemetry?.uptimeSecs ?? 0) / 3600);
+        const mins = Math.floor(((telemetry?.uptimeSecs ?? 0) % 3600) / 60);
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'uptime')}
+            className={pillCls}
+            title="Uptime"
+          >
+            <Clock size={12.5} className="text-[var(--ink-2)]" />
+            <span className="text-white">{hrs}h {mins}m</span>
+          </button>
+        );
+      }
+      case 'ip':
+      case 'ping':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, id)}
+            className={pillCls}
+            title={id === 'ip' ? 'Internet address' : 'Connection'}
+          >
+            <Globe size={12.5} className="text-emerald-400" />
+            <span className="text-white">{id === 'ip' ? 'IP' : 'Online'}</span>
+          </button>
+        );
+      case 'day-progress':
+      case 'month-progress':
+      case 'year-progress': {
+        const label = id === 'day-progress' ? 'Day' : id === 'month-progress' ? 'Mo' : 'Yr';
+        const val = id === 'day-progress' ? dayPct : id === 'month-progress' ? monthPct : yearPct;
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, id)}
+            className={pillCls}
+            title={`${label} progress`}
+          >
+            <span className="text-[var(--ink-2)]">{label}</span>
+            <span className="text-white">{val}%</span>
+          </button>
+        );
+      }
+      case 'wallpaper':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('wallpaper', e)}
+            className={`${iconPillCls} overflow-hidden p-[3px]`}
+            title="Wallpaper & Theme (Wallhaven & History)"
+          >
+            {theme?.wallpaperThumb ? (
+              <img
+                src={theme.wallpaperThumb}
+                alt="Wallpaper"
+                className="w-full h-full rounded-full object-cover ring-1 ring-white/25"
+              />
+            ) : (
+              <ImageIcon size={14} />
+            )}
+          </button>
+        );
+      case 'ai_usage':
+      case 'ai': {
+        const rem = aiUsage?.remainingPercent;
+        const pctColor =
+          rem == null
+            ? 'var(--ink-2)'
+            : rem >= 50
+              ? '#34d399'
+              : rem >= 20
+                ? '#f59e0b'
+                : '#fb7185';
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'ai_usage')}
+            className={`${pillCls} gap-2`}
+            title={
+              aiUsage
+                ? `${aiUsage.appName} — ${aiUsage.headline} (${aiUsage.sublabel})`
+                : 'AI Usage & Quota'
+            }
+          >
+            <Sparkles size={13} style={{ color: pctColor }} />
+            <span className="text-white">{aiUsage?.headline || 'AI'}</span>
+            {rem != null && (
+              <span className="w-9 h-1.5 rounded-full bg-white/14 overflow-hidden hidden sm:inline-flex">
+                <span
+                  className="h-full rounded-full transition-all"
+                  style={{ width: `${Math.max(4, Math.min(100, rem))}%`, background: pctColor }}
+                />
+              </span>
+            )}
+          </button>
+        );
+      }
+      case 'github':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'github')}
+            className={`${pillCls} gap-2 hidden xl:flex`}
+            title="GitHub activity"
+          >
+            <Github size={13} className="text-white" />
+            <span className="text-white">{github?.commitsToday ?? 0} today</span>
+            <span className="flex items-center gap-[2px]">
+              {(github?.recentDays ?? [0, 0, 0, 0, 0, 0, 0]).slice(-5).map((c, idx) => (
+                <span
+                  key={idx}
+                  className="w-[5px] h-[5px] rounded-[2px]"
+                  style={{
+                    background:
+                      c === 0
+                        ? 'rgba(255,255,255,0.14)'
+                        : c < 3
+                          ? 'rgba(52, 211, 153, 0.5)'
+                          : '#34d399',
+                  }}
+                />
+              ))}
+            </span>
+          </button>
+        );
+      case 'clocks':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'clocks')}
+            className={`${pillCls} hidden md:flex`}
+            title="World clocks"
+          >
+            <span className="text-[var(--ink-2)]">{primaryWorldClock.city}</span>
+            <span className="text-white">{primaryWorldClock.time}</span>
+          </button>
+        );
+      case 'weather':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'weather')}
+            className={pillCls}
+            title="Weather"
+          >
+            <Cloud size={13} className="text-[var(--ink-2)]" />
+            <span className="text-white">{tempVal}</span>
+          </button>
+        );
+      case 'coins':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'coins')}
+            className={iconPillCls}
+            title="Crypto prices"
+          >
+            <Coins size={14} />
+          </button>
+        );
+      case 'desktop':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={() => api.runPowerAction('desktop').catch(() => {})}
+            className={iconPillCls}
+            title="Show desktop"
+          >
+            <Minimize2 size={14} />
+          </button>
+        );
+      case 'explorer':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={() => api.openExplorer()}
+            className={iconPillCls}
+            title="Tishrīn Explorer"
+          >
+            <FolderOpen size={14} />
+          </button>
+        );
+      case 'bin':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={() => api.launchTarget('shell:RecycleBinFolder').catch(() => {})}
+            className={iconPillCls}
+            title="Recycle Bin"
+          >
+            <Trash2 size={14} />
+          </button>
+        );
+      case 'snip':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={() => api.runPowerAction('snip').catch(() => {})}
+            className={iconPillCls}
+            title="Screenshot"
+          >
+            <Scissors size={14} />
+          </button>
+        );
+      case 'osk':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={() => api.runPowerAction('osk').catch(() => {})}
+            className={iconPillCls}
+            title="On-screen keyboard"
+          >
+            <Keyboard size={14} />
+          </button>
+        );
+      case 'awake':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={() => {
+              const next = !awakeOn;
+              setAwakeOn(next);
+              api.setKeepAwake(next).catch(() => {});
+            }}
+            className={iconPillCls}
+            style={{ color: awakeOn ? 'var(--accent)' : undefined }}
+            title={awakeOn ? 'Keep awake: ON' : 'Keep awake: OFF'}
+          >
+            <Coffee size={14} />
+          </button>
+        );
+      case 'dnd':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={() => {
+              const next = !dndOn;
+              setDndOn(next);
+              api.setDnd(next).catch(() => {});
+            }}
+            className={iconPillCls}
+            style={{ color: dndOn ? 'var(--accent)' : undefined }}
+            title={dndOn ? 'Do not disturb: ON' : 'Do not disturb: OFF'}
+          >
+            <BellOff size={14} />
+          </button>
+        );
+      case 'night':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={() => api.toggleNightLight().catch(() => {})}
+            className={iconPillCls}
+            title="Toggle Night light"
+          >
+            <Moon size={14} />
+          </button>
+        );
+      case 'theme':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={async () => {
+              const cur = await api.getControls().catch(() => null);
+              if (cur) api.setDarkMode(!cur.darkMode).catch(() => {});
+            }}
+            className={iconPillCls}
+            title="Toggle Light / Dark theme"
+          >
+            <SunMoon size={14} />
+          </button>
+        );
+      case 'toggles':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('quick_settings', e)}
+            className={iconPillCls}
+            title="Quick Controls"
+          >
+            <SlidersHorizontal size={14} />
+          </button>
+        );
+      case 'notices':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('alerts', e)}
+            className={iconPillCls}
+            title="Notifications"
+          >
+            <Bell size={14} />
+          </button>
+        );
+      case 'search':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('search', e)}
+            className={iconPillCls}
+            title="Search"
+          >
+            <Search size={14} />
+          </button>
+        );
+      case 'apps':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('all_apps', e)}
+            className={iconPillCls}
+            title="All Apps"
+          >
+            <LayoutGrid size={14} />
+          </button>
+        );
+      case 'stopwatch':
+      case 'pomodoro':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, id)}
+            className={iconPillCls}
+            title={id === 'stopwatch' ? 'Stopwatch' : 'Pomodoro'}
+          >
+            <Timer size={14} />
+          </button>
+        );
+      case 'notes':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'notes')}
+            className={iconPillCls}
+            title="Notes"
+          >
+            <StickyNote size={14} />
+          </button>
+        );
+      case 'todos':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'todos')}
+            className={iconPillCls}
+            title="To-dos"
+          >
+            <CheckSquare size={14} />
+          </button>
+        );
+      case 'picker':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'picker')}
+            className={iconPillCls}
+            title="Colour picker"
+          >
+            <Palette size={14} />
+          </button>
+        );
+      case 'moon':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'moon')}
+            className={iconPillCls}
+            title="Moon phase"
+          >
+            <Moon size={14} />
+          </button>
+        );
+      case 'air':
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, 'air')}
+            className={pillCls}
+            title="Air quality"
+          >
+            <Activity size={13} className="text-[var(--ink-2)]" />
+            <span className="text-white">AQI</span>
+          </button>
+        );
+      default:
+        return (
+          <button
+            key={rawId}
+            onMouseEnter={() => setInteractive(true)}
+            onClick={(e) => openFromEl('widget', e, id)}
+            className={pillCls}
+            title={id}
+          >
+            <span className="text-white capitalize">{id.replace(/-/g, ' ')}</span>
+          </button>
+        );
+    }
+  };
 
   // Merge REAL Windows 11 pinned taskbar apps + live running windows (zero duplicates!)
   const dockItems = useMemo(() => {
@@ -350,66 +924,7 @@ export function BarApp() {
     >
       {/* LEFT FLOATING PILLS */}
       <div className="flex items-center gap-1.5 min-w-0 justify-self-start">
-        {leftWidgets.includes('memory') && (
-          <button
-            onMouseEnter={() => setInteractive(true)}
-            onClick={(e) => openFromEl('widget', e, 'memory')}
-            className="oriel-pill h-9 rounded-full px-3 flex items-center gap-2 text-[11.5px] font-medium tabular-nums whitespace-nowrap cursor-pointer"
-          >
-            <MemoryStick size={13} className="text-[var(--ink-2)]" />
-            <span className="text-white">{Math.round(telemetry?.memoryPercent ?? 0)}%</span>
-            <span className="text-[var(--ink-2)] hidden xl:inline">
-              {(telemetry?.memoryUsedGb ?? 0).toFixed(1)} GB
-            </span>
-            <span className="w-8 h-1 rounded-full bg-white/15 overflow-hidden hidden lg:inline-flex">
-              <span
-                className="h-full rounded-full transition-all duration-500"
-                style={{
-                  width: `${Math.min(100, telemetry?.memoryPercent ?? 0)}%`,
-                  background: 'var(--accent)',
-                }}
-              />
-            </span>
-          </button>
-        )}
-
-        {leftWidgets.includes('cpu') && (
-          <button
-            onMouseEnter={() => setInteractive(true)}
-            onClick={(e) => openFromEl('widget', e, 'cpu')}
-            className="oriel-pill h-9 rounded-full px-3 flex items-center gap-2 text-[11.5px] font-medium tabular-nums whitespace-nowrap cursor-pointer"
-          >
-            <Cpu size={13} className="text-[var(--ink-2)]" />
-            <span className="text-white">{Math.round(telemetry?.cpuPercent ?? 0)}%</span>
-            <Sparkline data={telemetry?.cpuHistory ?? []} />
-          </button>
-        )}
-
-        {leftWidgets.includes('battery') && telemetry?.batteryPercent != null && (
-          <button
-            onMouseEnter={() => setInteractive(true)}
-            onClick={(e) => openFromEl('quick_settings', e)}
-            className="oriel-pill h-9 rounded-full px-2.5 flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums whitespace-nowrap cursor-pointer"
-          >
-            {telemetry.batteryCharging ? (
-              <BatteryCharging size={13} className="text-emerald-400" />
-            ) : (
-              <Battery size={13} className="text-[var(--ink-2)]" />
-            )}
-            <span className="text-white">{telemetry.batteryPercent}%</span>
-          </button>
-        )}
-
-        {leftWidgets.includes('storage') && (
-          <button
-            onMouseEnter={() => setInteractive(true)}
-            onClick={(e) => openFromEl('widget', e, 'storage')}
-            className="oriel-pill h-9 rounded-full px-2.5 flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums whitespace-nowrap cursor-pointer"
-          >
-            <HardDrive size={13} className="text-[var(--ink-2)]" />
-            <span className="text-white">{Math.round(telemetry?.diskPercent ?? 0)}%</span>
-          </button>
-        )}
+        {leftWidgets.filter((id) => id !== 'status').map((id) => renderBarWidget(id))}
 
         {leftWidgets.includes('status') && (
           <div className="oriel-pill h-9 rounded-full px-3 flex items-center gap-2 text-[11.5px] font-medium tabular-nums whitespace-nowrap shrink-0">
@@ -513,64 +1028,7 @@ export function BarApp() {
           ))}
         </div>
 
-        {rightWidgets.includes('wallpaper') && (
-          <button
-            onMouseEnter={() => setInteractive(true)}
-            onClick={(e) => openFromEl('wallpaper', e)}
-            className="oriel-pill oriel-dock-icon h-9 w-9 rounded-full flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer overflow-hidden p-[3px]"
-            title="Wallpaper & Theme (Wallhaven)"
-          >
-            {theme?.wallpaperThumb ? (
-              <img
-                src={theme.wallpaperThumb}
-                alt="Wallpaper"
-                className="w-full h-full rounded-full object-cover ring-1 ring-white/25"
-              />
-            ) : (
-              <ImageIcon size={14} />
-            )}
-          </button>
-        )}
-
-        {rightWidgets.includes('github') && (
-          <button
-            onMouseEnter={() => setInteractive(true)}
-            onClick={(e) => openFromEl('widget', e, 'github')}
-            className="oriel-pill h-9 rounded-full px-3 hidden xl:flex items-center gap-2 text-[11.5px] font-medium tabular-nums whitespace-nowrap cursor-pointer"
-            title="GitHub activity"
-          >
-            <Github size={13} className="text-white" />
-            <span className="text-white">{github?.commitsToday ?? 0} today</span>
-            <span className="flex items-center gap-[2px]">
-              {(github?.recentDays ?? [0, 0, 0, 0, 0, 0, 0]).slice(-5).map((c, idx) => (
-                <span
-                  key={idx}
-                  className="w-[5px] h-[5px] rounded-[2px]"
-                  style={{
-                    background:
-                      c === 0
-                        ? 'rgba(255,255,255,0.14)'
-                        : c < 3
-                          ? 'rgba(52, 211, 153, 0.5)'
-                          : '#34d399',
-                  }}
-                />
-              ))}
-            </span>
-          </button>
-        )}
-
-        {rightWidgets.includes('world_clock') && (
-          <button
-            onMouseEnter={() => setInteractive(true)}
-            onClick={(e) => openFromEl('widget', e, 'world_clock')}
-            className="oriel-pill h-9 rounded-full px-3 hidden md:flex items-center gap-1.5 text-[11.5px] font-medium tabular-nums whitespace-nowrap cursor-pointer"
-            title="World clocks"
-          >
-            <span className="text-[var(--ink-2)]">{primaryWorldClock.city}</span>
-            <span className="text-white">{primaryWorldClock.time}</span>
-          </button>
-        )}
+        {rightWidgets.map((id) => renderBarWidget(id))}
 
         {/* Quick Controls button (Settings is inside Quick Controls gear & Home header) */}
         <button

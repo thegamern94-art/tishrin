@@ -387,8 +387,40 @@ export function SettingsPanel({
             </div>
             <div className="grid grid-cols-2 gap-2">
               {WIDGET_CATALOG.filter((w) => w.category === widgetCat).map((w) => {
-                const pinnedLeft = draft.leftWidgets.includes(w.id);
-                const pinnedRight = draft.rightWidgets.includes(w.id);
+                const RIGHT_BAR_IDS = new Set([
+                  'wallpaper',
+                  'ai_usage',
+                  'ai',
+                  'github',
+                  'clocks',
+                  'world_clock',
+                  'coins',
+                  'desktop',
+                  'bin',
+                  'snip',
+                  'explorer',
+                  'osk',
+                  'awake',
+                  'dnd',
+                  'night',
+                  'theme',
+                  'toggles',
+                  'notices',
+                  'search',
+                  'apps',
+                  'picker',
+                  'stopwatch',
+                  'pomodoro',
+                  'notes',
+                  'todos',
+                  'moon',
+                ]);
+                const aliasMatches = (list: string[], id: string) =>
+                  list.includes(id) ||
+                  (id === 'disk' && list.includes('storage')) ||
+                  (id === 'clocks' && list.includes('world_clock'));
+                const pinnedLeft = aliasMatches(draft.leftWidgets, w.id);
+                const pinnedRight = aliasMatches(draft.rightWidgets, w.id);
                 const openWidget = () => {
                   if (w.id === 'wallpaper') {
                     api.openPanel('wallpaper');
@@ -398,6 +430,9 @@ export function SettingsPanel({
                     api.openPanel('search');
                   } else if (w.id === 'apps') {
                     api.openPanel('all_apps');
+                  } else if (w.id === 'explorer') {
+                    api.openExplorer();
+                    api.closePanel();
                   } else if (w.id === 'notices' || w.id === 'tray') {
                     api.openPanel('alerts');
                   } else if (w.id === 'toggles' || w.id === 'brightness') {
@@ -422,12 +457,11 @@ export function SettingsPanel({
                     <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                       {w.pinnable && (
                         <button
-                          onClick={() =>
-                            toggleBarWidget(
-                              w.category === 'Clocks' || w.id === 'wallpaper' || w.id === 'github' ? 'right' : 'left',
-                              w.id,
-                            )
-                          }
+                          onClick={() => {
+                            if (pinnedLeft) toggleBarWidget('left', w.id);
+                            else if (pinnedRight) toggleBarWidget('right', w.id);
+                            else toggleBarWidget(RIGHT_BAR_IDS.has(w.id) ? 'right' : 'left', w.id);
+                          }}
                           className="px-2.5 py-1 rounded-full text-[10.5px] font-medium cursor-pointer"
                           style={{
                             background: pinnedLeft || pinnedRight ? 'var(--accent)' : 'rgba(255,255,255,0.09)',

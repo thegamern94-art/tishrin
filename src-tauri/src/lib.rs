@@ -379,6 +379,69 @@ fn get_bluetooth_devices() -> Vec<BluetoothDevice> {
 }
 
 #[tauri::command]
+async fn list_wallpaper_history(state: State<'_, AppState>) -> Result<Vec<WallpaperEntry>, String> {
+    let mut paths = state.config.lock().unwrap().wallpaper_history.clone();
+    // Seed current desktop wallpaper & any already-downloaded wallpapers so nothing is missed
+    tokio::task::spawn_blocking(move || {
+        use base64::{engine::general_purpose::STANDARD as B64, Engine};
+        use image::GenericImageView;
+        if let Some(cur) = theme::palette::get_active_wallpaper_path() {
+            if !paths.contains(&cur) {
+                paths.insert(0, cur);
+            }
+        }
+        let wp_dir = config::app_data_dir().join("wallpapers");
+        if let Ok(entries) = std::fs::read_dir(wp_dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.is_file() {
+                    let s = p.to_string_lossy().to_string();
+                    if !paths.contains(&s) {
+                        paths.push(s);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for (idx, p) in paths.into_iter().take(48).enumerate() {
+            let path = std::path::Path::new(&p);
+            if !path.exists() {
+                continue;
+            }
+            let Ok(img) = image::open(path) else {
+                continue;
+            };
+            let (w, h) = img.dimensions();
+            let thumb = img
+                .resize_to_fill(280, 160, image::imageops::FilterType::Triangle)
+                .to_rgb8();
+            let mut jpg = std::io::Cursor::new(Vec::new());
+            if thumb.write_to(&mut jpg, image::ImageFormat::Jpeg).is_err() {
+                continue;
+            }
+            let title = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Wallpaper")
+                .to_string();
+            out.push(WallpaperEntry {
+                id: format!("hist-{idx}"),
+                title,
+                artist: "Previously used".into(),
+                category: "History".into(),
+                kind: "local".into(),
+                resolution: format!("{w}x{h}"),
+                thumb_url: format!("data:image/jpeg;base64,{}", B64.encode(jpg.into_inner())),
+                full_url: p,
+            });
+        }
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn search_fine_art(query: String, page: Option<u32>) -> Result<Vec<WallpaperEntry>, String> {
     widgets::service::search_art_institute(&query, page.unwrap_or(1)).await
 }
@@ -414,10 +477,15 @@ async fn apply_wallpaper(
         let mut cfg = state.config.lock().unwrap();
         if let Some(p) = prev {
             if p != dest_str {
-                cfg.previous_wallpaper = Some(p);
-                let _ = save_config(&cfg);
+                cfg.previous_wallpaper = Some(p.clone());
+                cfg.wallpaper_history.retain(|x| x != &p);
+                cfg.wallpaper_history.push(p);
             }
         }
+        cfg.wallpaper_history.retain(|x| x != &dest_str);
+        cfg.wallpaper_history.insert(0, dest_str.clone());
+        cfg.wallpaper_history.truncate(60);
+        let _ = save_config(&cfg);
     }
     *state.last_wallpaper.lock().unwrap() = Some(dest_str);
     *state.theme_cache.lock().unwrap() = palette.clone();
@@ -454,6 +522,12 @@ async fn get_github_summary(state: State<'_, AppState>) -> Result<GithubSummary,
         (cfg.github_username.clone(), cfg.api_keys.get("github").cloned())
     };
     Ok(widgets::service::fetch_github_summary(&user, tok.as_deref()).await)
+}
+
+#[tauri::command]
+async fn get_ai_usage(state: State<'_, AppState>) -> Result<models::AiUsageSnapshot, String> {
+    let api_keys = state.config.lock().unwrap().api_keys.clone();
+    Ok(widgets::ai_usage::fetch_ai_usage(&api_keys).await)
 }
 
 #[tauri::command]
@@ -945,11 +1019,13 @@ pub fn run() {
             get_weather,
             get_bluetooth_devices,
             search_fine_art,
+            list_wallpaper_history,
             search_wallpapers,
             apply_wallpaper,
             restore_previous_wallpaper,
             get_headlines,
             get_github_summary,
+            get_ai_usage,
             get_crypto_quotes,
             open_panel,
             close_panel,
