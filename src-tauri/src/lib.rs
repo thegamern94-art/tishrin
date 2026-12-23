@@ -948,17 +948,40 @@ pub fn run() {
                 }
             }
 
-            // Apply Windows 11 native rounded corners cleanly on overlay windows
+            // Remove DWM border/corner artifacts on transparent floating overlays; keep native rounding on Explorer.
             #[cfg(windows)]
-            for label in ["panel", "switcher", "explorer"] {
-                if let Some(w) = handle.get_webview_window(label) {
+            {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::Graphics::Dwm::{
+                    DwmSetWindowAttribute, DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWA_BORDER_COLOR,
+                    DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE,
+                };
+                for label in ["bar", "panel", "switcher"] {
+                    if let Some(w) = handle.get_webview_window(label) {
+                        if let Ok(hwnd) = w.hwnd() {
+                            unsafe {
+                                let h = HWND(hwnd.0 as *mut _);
+                                let corner = DWMWCP_DONOTROUND.0;
+                                let _ = DwmSetWindowAttribute(
+                                    h,
+                                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                                    &corner as *const _ as *const _,
+                                    std::mem::size_of_val(&corner) as u32,
+                                );
+                                let border_none = DWMWA_COLOR_NONE;
+                                let _ = DwmSetWindowAttribute(
+                                    h,
+                                    DWMWA_BORDER_COLOR,
+                                    &border_none as *const _ as *const _,
+                                    std::mem::size_of_val(&border_none) as u32,
+                                );
+                            }
+                        }
+                    }
+                }
+                if let Some(w) = handle.get_webview_window("explorer") {
                     if let Ok(hwnd) = w.hwnd() {
                         unsafe {
-                            use windows::Win32::Foundation::HWND;
-                            use windows::Win32::Graphics::Dwm::{
-                                DwmSetWindowAttribute, DWMWCP_ROUND,
-                                DWMWA_WINDOW_CORNER_PREFERENCE,
-                            };
                             let pref = DWMWCP_ROUND.0;
                             let _ = DwmSetWindowAttribute(
                                 HWND(hwnd.0 as *mut _),

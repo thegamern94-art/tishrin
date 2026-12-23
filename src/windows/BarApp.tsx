@@ -9,7 +9,6 @@ import {
   Image as ImageIcon,
   MemoryStick,
   SlidersHorizontal,
-  Sparkles,
 } from 'lucide-react';
 import type {
   ActiveTimer,
@@ -418,14 +417,6 @@ export function BarApp() {
               <Cloud size={12.5} className="text-[var(--ink-2)]" />
               <span>{tempVal}</span>
             </button>
-            <button
-              onMouseEnter={() => setInteractive(true)}
-              onClick={(e) => openFromEl('quick_settings', e)}
-              className="flex items-center justify-center pl-1 pr-0.5 text-[var(--ink-2)] hover:text-white transition-colors cursor-pointer"
-              title="Quick Controls"
-            >
-              <SlidersHorizontal size={12.5} />
-            </button>
           </div>
         )}
       </div>
@@ -555,14 +546,14 @@ export function BarApp() {
           </button>
         )}
 
-        {/* Quick Settings / Widgets icon */}
+        {/* Quick Controls button (Settings is inside Quick Controls gear & Home header) */}
         <button
           onMouseEnter={() => setInteractive(true)}
-          onClick={(e) => openFromEl('settings', e)}
+          onClick={(e) => openFromEl('quick_settings', e)}
           className="oriel-pill h-9 w-9 rounded-full flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer"
-          title="Tishrīn Settings & Widgets"
+          title="Quick Controls"
         >
-          <Sparkles size={13.5} />
+          <SlidersHorizontal size={13.5} />
         </button>
       </div>
     </div>

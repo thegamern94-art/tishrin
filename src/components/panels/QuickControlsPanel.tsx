@@ -141,7 +141,9 @@ export function QuickControlsPanel({
           </div>
           <div className="leading-tight">
             <div className="text-[13.5px] font-medium">Wi-Fi</div>
-            <div className="text-[11px] opacity-75">{state?.wifiEnabled ? 'Connected' : 'Offline'}</div>
+            <div className="text-[11px] opacity-75">
+              {state === null ? 'Checking…' : state.wifiEnabled ? 'Connected' : 'Offline'}
+            </div>
           </div>
         </button>
 

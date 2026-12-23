@@ -30,6 +30,13 @@
   box-sizing: border-box;
 }
 
+button,
+button:focus,
+button:focus-visible,
+button:active {
+  outline: none;
+}
+
 html,
 body,
 #root {
