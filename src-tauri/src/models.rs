@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct ThemePalette {
     pub wallpaper_path: Option<String>,
+    pub wallpaper_thumb: Option<String>,
     pub base: String,
     pub bg_pill: String,
     pub bg_panel: String,
@@ -12,9 +13,11 @@ pub struct ThemePalette {
     pub edge: String,
     pub edge_strong: String,
     pub accent: String,
+    pub accent2: String,
     pub accent_soft: String,
     pub accent_ink: String,
     pub glow: String,
+    pub glow2: String,
     pub is_dark_wallpaper: bool,
 }
 
@@ -22,17 +25,20 @@ impl Default for ThemePalette {
     fn default() -> Self {
         Self {
             wallpaper_path: None,
-            base: "#12100f".into(),
-            bg_pill: "rgba(22, 18, 16, 0.78)".into(),
-            bg_panel: "rgba(18, 15, 13, 0.88)".into(),
-            bg_card: "rgba(255, 255, 255, 0.068)".into(),
-            bg_card_hover: "rgba(255, 255, 255, 0.11)".into(),
-            edge: "rgba(255, 255, 255, 0.11)".into(),
-            edge_strong: "rgba(255, 255, 255, 0.22)".into(),
+            wallpaper_thumb: None,
+            base: "#0b0c10".into(),
+            bg_pill: "rgba(10, 10, 14, 0.86)".into(),
+            bg_panel: "rgba(10, 11, 16, 0.90)".into(),
+            bg_card: "rgba(255, 255, 255, 0.055)".into(),
+            bg_card_hover: "rgba(255, 255, 255, 0.105)".into(),
+            edge: "rgba(255, 255, 255, 0.13)".into(),
+            edge_strong: "rgba(255, 255, 255, 0.24)".into(),
             accent: "#c9623c".into(),
-            accent_soft: "rgba(201, 98, 60, 0.22)".into(),
+            accent2: "#5a78c8".into(),
+            accent_soft: "rgba(201, 98, 60, 0.24)".into(),
             accent_ink: "#fff5f0".into(),
-            glow: "rgba(201, 98, 60, 0.18)".into(),
+            glow: "rgba(201, 98, 60, 0.28)".into(),
+            glow2: "rgba(90, 120, 200, 0.24)".into(),
             is_dark_wallpaper: true,
         }
     }

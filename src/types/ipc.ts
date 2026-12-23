@@ -1,5 +1,6 @@
 export interface ThemePalette {
   wallpaperPath: string | null;
+  wallpaperThumb: string | null;
   base: string;
   bgPill: string;
   bgPanel: string;
@@ -8,9 +9,11 @@ export interface ThemePalette {
   edge: string;
   edgeStrong: string;
   accent: string;
+  accent2: string;
   accentSoft: string;
   accentInk: string;
   glow: string;
+  glow2: string;
   isDarkWallpaper: boolean;
 }
 

@@ -129,6 +129,111 @@ pub fn curated_wallpapers() -> Vec<WallpaperEntry> {
     ]
 }
 
+pub async fn search_wallhaven(
+    query: &str,
+    category: &str,
+    sorting: &str,
+    page: u32,
+) -> Result<Vec<WallpaperEntry>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("Tishrin/1.0 (https://github.com/tishrin)")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let q_clean = query.trim();
+    let effective_q = if !q_clean.is_empty() {
+        q_clean.to_string()
+    } else {
+        match category {
+            "All" | "Top" | "New" => String::new(),
+            other => other.to_lowercase(),
+        }
+    };
+
+    let effective_sort = match sorting {
+        "random" => "random",
+        "new" | "date_added" => "date_added",
+        "favorites" => "favorites",
+        _ => match category {
+            "New" => "date_added",
+            _ => "toplist",
+        },
+    };
+
+    // Wallhaven categories bitmask: General (1) | Anime (1) | People (0) = 110 (or 100 for general)
+    let cats = if category.eq_ignore_ascii_case("Anime") {
+        "010"
+    } else {
+        "100"
+    };
+
+    let mut params: Vec<(&str, String)> = vec![
+        ("categories", cats.into()),
+        ("purity", "100".into()), // SFW only
+        ("sorting", effective_sort.into()),
+        ("atleast", "1920x1080".into()),
+        ("ratios", "landscape".into()),
+        ("page", page.max(1).to_string()),
+    ];
+    if effective_sort == "toplist" {
+        params.push(("topRange", "1M".into()));
+    }
+    if !effective_q.is_empty() {
+        params.push(("q", effective_q));
+    }
+
+    let resp = client
+        .get("https://wallhaven.cc/api/v1/search")
+        .query(&params)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Wallhaven returned HTTP {}", resp.status()));
+    }
+
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let Some(data) = json.get("data").and_then(|v| v.as_array()) else {
+        return Ok(Vec::new());
+    };
+
+    let entries = data
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("id")?.as_str()?;
+            let full_url = item.get("path")?.as_str()?;
+            let thumb_url = item
+                .get("thumbs")
+                .and_then(|t| t.get("large").or_else(|| t.get("original")))
+                .and_then(|u| u.as_str())
+                .unwrap_or(full_url);
+            let res = item
+                .get("resolution")
+                .and_then(|r| r.as_str())
+                .unwrap_or("1920×1080")
+                .replace('x', "×");
+            let cat_label = item
+                .get("category")
+                .and_then(|c| c.as_str())
+                .unwrap_or("Wallhaven");
+            Some(WallpaperEntry {
+                id: format!("wh-{id}"),
+                title: format!("Wallhaven #{id}"),
+                artist: cat_label.to_string(),
+                category: if category == "All" { "Top".into() } else { category.into() },
+                kind: "wallhaven".into(),
+                resolution: res,
+                thumb_url: thumb_url.to_string(),
+                full_url: full_url.to_string(),
+            })
+        })
+        .collect();
+
+    Ok(entries)
+}
+
 pub async fn download_wallpaper(id: &str, url: &str) -> Result<PathBuf, String> {
     let dir = app_data_dir().join("wallpapers");
     let _ = fs::create_dir_all(&dir);
@@ -136,7 +241,12 @@ pub async fn download_wallpaper(id: &str, url: &str) -> Result<PathBuf, String> 
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
-    let dest = dir.join(format!("{safe_id}.jpg"));
+    let ext = if url.to_lowercase().ends_with(".png") {
+        "png"
+    } else {
+        "jpg"
+    };
+    let dest = dir.join(format!("{safe_id}.{ext}"));
     if dest.exists() && dest.metadata().map(|m| m.len()).unwrap_or(0) > 10_000 {
         return Ok(dest);
     }

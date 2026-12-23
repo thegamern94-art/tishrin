@@ -132,16 +132,19 @@ export function SwitcherApp() {
                     {w.previewDataUrl ? (
                       <img src={w.previewDataUrl} alt="" className="w-full h-full object-cover" />
                     ) : (
-                      <AppGlyph name={w.appName} size={32} />
+                      <AppGlyph path={w.exePath} dataUrl={w.iconDataUrl} name={w.appName} size={36} />
                     )}
                   </div>
 
                   {/* Title & App */}
-                  <div className="px-0.5 min-w-0">
-                    <div className="text-[12px] font-medium text-white truncate">{w.title}</div>
-                    <div className="text-[10.5px] text-[var(--ink-3)] truncate">
-                      {w.appName}
-                      {w.minimized ? ' · minimized' : ''}
+                  <div className="px-0.5 min-w-0 flex items-center gap-2">
+                    <AppGlyph path={w.exePath} dataUrl={w.iconDataUrl} name={w.appName} size={16} />
+                    <div className="min-w-0">
+                      <div className="text-[12px] font-medium text-white truncate">{w.title}</div>
+                      <div className="text-[10.5px] text-[var(--ink-3)] truncate">
+                        {w.appName}
+                        {w.minimized ? ' · minimized' : ''}
+                      </div>
                     </div>
                   </div>
                 </button>

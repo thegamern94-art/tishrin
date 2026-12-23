@@ -6,18 +6,111 @@ static TASKBAR_HIDDEN: AtomicBool = AtomicBool::new(false);
 use windows::{
     core::w,
     Win32::{
-        Foundation::{HWND, RECT},
+        Foundation::{HWND, LPARAM, RECT},
         UI::{
             Shell::{
-                SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_REMOVE, ABM_SETPOS, APPBARDATA,
+                SHAppBarMessage, ABE_BOTTOM, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
+                ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA,
             },
             WindowsAndMessaging::{
-                FindWindowExW, FindWindowW, GetSystemMetrics, ShowWindow, SM_CXSCREEN, SM_CYSCREEN,
-                SW_HIDE, SW_SHOW,
+                FindWindowExW, FindWindowW, GetSystemMetrics, SetWindowPos, ShowWindow,
+                SystemParametersInfoW, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SPIF_SENDCHANGE,
+                SPI_GETWORKAREA, SPI_SETWORKAREA, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
             },
         },
     },
 };
+
+#[cfg(windows)]
+fn set_taskbar_autohide_state(autohide: bool) {
+    unsafe {
+        if let Ok(hwnd) = FindWindowW(w!("Shell_TrayWnd"), None) {
+            if !hwnd.is_invalid() {
+                let mut abd = APPBARDATA {
+                    cbSize: std::mem::size_of::<APPBARDATA>() as u32,
+                    hWnd: hwnd,
+                    lParam: LPARAM(if autohide {
+                        ABS_AUTOHIDE as isize
+                    } else {
+                        ABS_ALWAYSONTOP as isize
+                    }),
+                    ..Default::default()
+                };
+                let _ = SHAppBarMessage(ABM_SETSTATE, &mut abd);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn reclaim_work_area(position: &str, height_px: i32) {
+    unsafe {
+        let (screen_w, screen_h) = primary_screen_size();
+        let mut rc = if position == "bottom" {
+            RECT {
+                left: 0,
+                top: 0,
+                right: screen_w,
+                bottom: screen_h - height_px,
+            }
+        } else {
+            RECT {
+                left: 0,
+                top: height_px,
+                right: screen_w,
+                bottom: screen_h,
+            }
+        };
+        let _ = SystemParametersInfoW(
+            SPI_SETWORKAREA,
+            0,
+            Some(&mut rc as *mut _ as *mut _),
+            SPIF_SENDCHANGE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn reclaim_work_area(_position: &str, _height_px: i32) {}
+
+#[cfg(windows)]
+fn restore_default_work_area() {
+    unsafe {
+        let (screen_w, screen_h) = primary_screen_size();
+        // Query actual Shell_TrayWnd height so restore always matches real Windows taskbar
+        let mut taskbar_h = 48;
+        if let Ok(hwnd) = FindWindowW(w!("Shell_TrayWnd"), None) {
+            if !hwnd.is_invalid() {
+                let mut tr = RECT::default();
+                if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut tr).is_ok() {
+                    let h = tr.bottom - tr.top;
+                    if (24..=120).contains(&h) {
+                        taskbar_h = h;
+                    }
+                }
+            }
+        }
+        let mut cur = RECT::default();
+        let _ = SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut cur as *mut _ as *mut _),
+            windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: screen_w,
+            bottom: screen_h - taskbar_h,
+        };
+        let _ = SystemParametersInfoW(
+            SPI_SETWORKAREA,
+            0,
+            Some(&mut rc as *mut _ as *mut _),
+            SPIF_SENDCHANGE,
+        );
+    }
+}
 
 #[cfg(windows)]
 fn set_taskbars_visible(visible: bool) {
@@ -45,6 +138,8 @@ fn set_taskbars_visible(visible: bool) {
 pub fn hide_windows_taskbar() {
     #[cfg(windows)]
     {
+        // Tell Explorer to stop reserving bottom taskbar WorkArea, then hide it completely.
+        set_taskbar_autohide_state(true);
         set_taskbars_visible(false);
         TASKBAR_HIDDEN.store(true, Ordering::SeqCst);
     }
@@ -53,7 +148,9 @@ pub fn hide_windows_taskbar() {
 pub fn restore_windows_taskbar() {
     #[cfg(windows)]
     {
+        set_taskbar_autohide_state(false);
         set_taskbars_visible(true);
+        restore_default_work_area();
         TASKBAR_HIDDEN.store(false, Ordering::SeqCst);
     }
 }
@@ -88,8 +185,10 @@ pub fn register_appbar(hwnd_raw: isize, position: &str, height_px: i32) {
             ..Default::default()
         };
         let _ = SHAppBarMessage(ABM_NEW, &mut abd);
-        abd.uEdge = if position == "bottom" { ABE_BOTTOM } else { ABE_TOP };
-        abd.rc = if position == "bottom" {
+
+        let is_bottom = position == "bottom";
+        abd.uEdge = if is_bottom { ABE_BOTTOM } else { ABE_TOP };
+        abd.rc = if is_bottom {
             RECT {
                 left: 0,
                 top: screen_h - height_px,
@@ -104,7 +203,51 @@ pub fn register_appbar(hwnd_raw: isize, position: &str, height_px: i32) {
                 bottom: height_px,
             }
         };
+
+        // Win32 AppBar contract: QUERYPOS -> clamp thickness -> SETPOS -> SetWindowPos!
+        let _ = SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        if is_bottom {
+            abd.rc.top = abd.rc.bottom - height_px;
+        } else {
+            // Anchor strictly to physical top edge (0..height_px)
+            abd.rc.top = 0;
+            abd.rc.bottom = height_px;
+        }
         let _ = SHAppBarMessage(ABM_SETPOS, &mut abd);
+
+        let w = (abd.rc.right - abd.rc.left).max(screen_w);
+        let h = (abd.rc.bottom - abd.rc.top).max(height_px);
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            abd.rc.left,
+            abd.rc.top,
+            w,
+            h,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd_raw, position, height_px);
+    }
+}
+
+pub fn force_bar_bounds(hwnd_raw: isize, position: &str, height_px: i32) {
+    #[cfg(windows)]
+    unsafe {
+        let hwnd = HWND(hwnd_raw as *mut _);
+        let (screen_w, screen_h) = primary_screen_size();
+        let y = if position == "bottom" { screen_h - height_px } else { 0 };
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            y,
+            screen_w,
+            height_px,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
     }
     #[cfg(not(windows))]
     {

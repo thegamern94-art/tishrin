@@ -57,6 +57,7 @@ export const api = {
   getMedia: () => safeInvoke<MediaState>('get_media'),
   mediaAction: (action: string) => safeInvoke<void>('media_action', { action }),
   mediaSeek: (seconds: number) => safeInvoke<void>('media_seek', { seconds }),
+  getAppIcon: (target: string) => safeInvoke<string | null>('get_app_icon', { target }, null),
   listWindows: (includePreviews: boolean) => safeInvoke<WindowInfo[]>('list_windows', { includePreviews }, []),
   activateWindow: (hwnd: number) => safeInvoke<void>('activate_window', { hwnd }),
   closeWindow: (hwnd: number) => safeInvoke<void>('close_window', { hwnd }),
@@ -84,6 +85,8 @@ export const api = {
   getWeather: (city: string) => safeInvoke<WeatherData>('get_weather', { city }),
   getBluetoothDevices: () => safeInvoke<BluetoothDevice[]>('get_bluetooth_devices', undefined, []),
   listWallpapers: () => safeInvoke<WallpaperEntry[]>('list_wallpapers', undefined, []),
+  searchWallpapers: (query: string, category: string, sorting: string, page = 1) =>
+    safeInvoke<WallpaperEntry[]>('search_wallpapers', { query, category, sorting, page }, []),
   applyWallpaper: (id: string, url: string) => safeInvoke<ThemePalette>('apply_wallpaper', { id, url }),
   restorePreviousWallpaper: () => safeInvoke<ThemePalette>('restore_previous_wallpaper'),
   getHeadlines: (source: string, customUrl: string) =>
@@ -110,7 +113,9 @@ export function applyThemePalette(pal: ThemePalette) {
   root.setProperty('--edge', pal.edge);
   root.setProperty('--edge-strong', pal.edgeStrong);
   root.setProperty('--accent', pal.accent);
+  root.setProperty('--accent-2', pal.accent2 || pal.accent);
   root.setProperty('--accent-soft', pal.accentSoft);
   root.setProperty('--accent-ink', pal.accentInk);
   root.setProperty('--glow', pal.glow);
+  root.setProperty('--glow-2', pal.glow2 || pal.glow);
 }

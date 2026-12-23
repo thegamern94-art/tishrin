@@ -47,10 +47,32 @@ export function PanelApp() {
   return (
     <motion.div
       key={`${active.panel}-${active.widgetId || ''}`}
-      initial={{ opacity: 0, y: -8, scale: 0.97 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-      className="oriel-panel w-full h-full rounded-[24px] overflow-hidden flex flex-col"
+      initial={{
+        opacity: 0,
+        scaleX: 0.42,
+        scaleY: 0.14,
+        y: -18,
+        borderRadius: 999,
+        filter: 'blur(8px)',
+      }}
+      animate={{
+        opacity: 1,
+        scaleX: 1,
+        scaleY: 1,
+        y: 0,
+        borderRadius: 24,
+        filter: 'blur(0px)',
+      }}
+      transition={{
+        type: 'spring',
+        stiffness: 360,
+        damping: 27,
+        mass: 0.85,
+        opacity: { duration: 0.16, ease: 'easeOut' },
+        filter: { duration: 0.22, ease: 'easeOut' },
+      }}
+      style={{ transformOrigin: 'top center' }}
+      className="oriel-panel w-full h-full overflow-hidden flex flex-col"
     >
       {active.panel === 'home' && <HomePanel config={config} onNavigate={navigate} />}
       {(active.panel === 'search' || active.panel === 'all_apps') && (

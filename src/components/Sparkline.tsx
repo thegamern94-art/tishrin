@@ -1,14 +1,100 @@
-import React from 'react';
-import {
-  Code2,
-  FileText,
-  Folder,
-  Globe,
-  MessageSquare,
-  Music,
-  Terminal,
-  AppWindow,
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { api } from '../lib/tauri';
+
+const ICON_MEM = new Map<string, string | null>();
+
+export function WindowsLogo({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" className="shrink-0">
+      <defs>
+        <linearGradient id="win11g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#60c8ff" />
+          <stop offset="50%" stopColor="#2894f6" />
+          <stop offset="100%" stopColor="#146ad8" />
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="9.2" height="9.2" rx="1.2" fill="url(#win11g)" />
+      <rect x="12.8" y="2" width="9.2" height="9.2" rx="1.2" fill="url(#win11g)" />
+      <rect x="2" y="12.8" width="9.2" height="9.2" rx="1.2" fill="url(#win11g)" />
+      <rect x="12.8" y="12.8" width="9.2" height="9.2" rx="1.2" fill="url(#win11g)" />
+    </svg>
+  );
+}
+
+/**
+ * Renders the REAL native Windows icon extracted via Win32 SHGetFileInfoW!
+ * Falls back cleanly only if an executable path cannot be resolved.
+ */
+export function RealAppIcon({
+  path,
+  name,
+  size = 19,
+  dataUrl,
+}: {
+  path?: string;
+  name: string;
+  size?: number;
+  dataUrl?: string | null;
+}) {
+  const [src, setSrc] = useState<string | null>(() => {
+    if (dataUrl) return dataUrl;
+    if (path && ICON_MEM.has(path)) return ICON_MEM.get(path) || null;
+    return null;
+  });
+
+  useEffect(() => {
+    if (dataUrl) {
+      setSrc(dataUrl);
+      return;
+    }
+    if (!path) return;
+    if (ICON_MEM.has(path)) {
+      setSrc(ICON_MEM.get(path) || null);
+      return;
+    }
+    let alive = true;
+    api
+      .getAppIcon(path)
+      .then((url) => {
+        ICON_MEM.set(path, url);
+        if (alive) setSrc(url);
+      })
+      .catch(() => {
+        ICON_MEM.set(path, null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [path, dataUrl]);
+
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={name}
+        width={size}
+        height={size}
+        draggable={false}
+        className="object-contain shrink-0 select-none"
+        style={{
+          width: size,
+          height: size,
+          filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.45))',
+        }}
+      />
+    );
+  }
+
+  // Minimal neutral monogram fallback if icon extraction returns empty
+  return (
+    <span
+      className="inline-flex items-center justify-center rounded-md bg-white/12 text-white font-medium shrink-0"
+      style={{ width: size, height: size, fontSize: Math.max(9, Math.round(size * 0.52)) }}
+    >
+      {name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
 
 export function Sparkline({
   data,
@@ -28,11 +114,11 @@ export function Sparkline({
     .map((v, i) => `${(i * step).toFixed(1)},${(height - (v / max) * (height - 2) - 1).toFixed(1)}`)
     .join(' ');
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="shrink-0 opacity-90">
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="shrink-0 opacity-95">
       <polyline
         fill="none"
         stroke={color}
-        strokeWidth="1.6"
+        strokeWidth="1.7"
         strokeLinecap="round"
         strokeLinejoin="round"
         points={points}
@@ -41,60 +127,18 @@ export function Sparkline({
   );
 }
 
-export function AppGlyph({ iconKey, name, size = 16 }: { iconKey?: string | null; name: string; size?: number }) {
-  const k = (iconKey || name).toLowerCase();
-  if (k.includes('terminal') || k.includes('powershell') || k.includes('cmd')) {
-    return (
-      <span className="inline-flex items-center justify-center rounded-md bg-zinc-800 border border-white/10 p-1">
-        <Terminal size={size - 2} className="text-zinc-100" />
-      </span>
-    );
-  }
-  if (k.includes('file') || k.includes('explorer') || k.includes('folder')) {
-    return (
-      <span className="inline-flex items-center justify-center rounded-md bg-amber-500/20 border border-amber-400/25 p-1">
-        <Folder size={size - 2} className="text-amber-300" />
-      </span>
-    );
-  }
-  if (k.includes('edge') || k.includes('globe') || k.includes('chrome') || k.includes('browser')) {
-    return (
-      <span className="inline-flex items-center justify-center rounded-md bg-sky-500/20 border border-sky-400/25 p-1">
-        <Globe size={size - 2} className="text-sky-300" />
-      </span>
-    );
-  }
-  if (k.includes('code') || k.includes('vs')) {
-    return (
-      <span className="inline-flex items-center justify-center rounded-md bg-blue-500/20 border border-blue-400/25 p-1">
-        <Code2 size={size - 2} className="text-blue-300" />
-      </span>
-    );
-  }
-  if (k.includes('discord') || k.includes('chat')) {
-    return (
-      <span className="inline-flex items-center justify-center rounded-md bg-indigo-500/20 border border-indigo-400/25 p-1">
-        <MessageSquare size={size - 2} className="text-indigo-300" />
-      </span>
-    );
-  }
-  if (k.includes('spotify') || k.includes('music')) {
-    return (
-      <span className="inline-flex items-center justify-center rounded-md bg-emerald-500/20 border border-emerald-400/25 p-1">
-        <Music size={size - 2} className="text-emerald-300" />
-      </span>
-    );
-  }
-  if (k.includes('notepad') || k.includes('note') || k.includes('text')) {
-    return (
-      <span className="inline-flex items-center justify-center rounded-md bg-teal-500/20 border border-teal-400/25 p-1">
-        <FileText size={size - 2} className="text-teal-200" />
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center justify-center rounded-md bg-white/10 border border-white/10 p-1">
-      <AppWindow size={size - 2} className="text-zinc-100" />
-    </span>
-  );
+export function AppGlyph({
+  iconKey,
+  path,
+  name,
+  size = 18,
+  dataUrl,
+}: {
+  iconKey?: string | null;
+  path?: string;
+  name: string;
+  size?: number;
+  dataUrl?: string | null;
+}) {
+  return <RealAppIcon path={path || iconKey || name} name={name} size={size} dataUrl={dataUrl} />;
 }

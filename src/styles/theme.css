@@ -1,17 +1,19 @@
 @import "tailwindcss";
 
 :root {
-  --bg-base: #12100f;
-  --bg-pill: rgba(22, 18, 16, 0.78);
-  --bg-panel: rgba(18, 15, 13, 0.88);
-  --bg-card: rgba(255, 255, 255, 0.068);
-  --bg-card-hover: rgba(255, 255, 255, 0.115);
-  --edge: rgba(255, 255, 255, 0.11);
-  --edge-strong: rgba(201, 98, 60, 0.42);
+  --bg-base: #0b0c10;
+  --bg-pill: rgba(10, 10, 14, 0.86);
+  --bg-panel: rgba(10, 11, 16, 0.89);
+  --bg-card: rgba(255, 255, 255, 0.055);
+  --bg-card-hover: rgba(255, 255, 255, 0.105);
+  --edge: rgba(255, 255, 255, 0.13);
+  --edge-strong: rgba(255, 255, 255, 0.24);
   --accent: #c9623c;
-  --accent-soft: rgba(201, 98, 60, 0.22);
+  --accent-2: #5a78c8;
+  --accent-soft: rgba(201, 98, 60, 0.24);
   --accent-ink: #fff5f0;
-  --glow: rgba(201, 98, 60, 0.20);
+  --glow: rgba(201, 98, 60, 0.28);
+  --glow-2: rgba(90, 120, 200, 0.24);
   --ink: #f3f3f4;
   --ink-2: rgba(243, 243, 244, 0.68);
   --ink-3: rgba(243, 243, 244, 0.44);
@@ -21,6 +23,7 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   --ease-spring: cubic-bezier(0.32, 1.38, 0.45, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-water: cubic-bezier(0.22, 1.15, 0.36, 1);
 }
 
 * {
@@ -46,36 +49,55 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
+/* Deep obsidian liquid-glass infused with dual wallpaper hues (1:1 Oriel aesthetic) */
 .oriel-pill {
   background:
-    radial-gradient(120% 100% at 50% 0%, var(--glow), transparent 72%),
+    radial-gradient(90% 160% at 15% 50%, var(--glow), transparent 62%),
+    radial-gradient(90% 160% at 88% 50%, var(--glow-2), transparent 62%),
     var(--bg-pill);
-  backdrop-filter: blur(28px) saturate(145%);
-  -webkit-backdrop-filter: blur(28px) saturate(145%);
+  backdrop-filter: blur(30px) saturate(165%);
+  -webkit-backdrop-filter: blur(30px) saturate(165%);
   border: 1px solid var(--edge);
   box-shadow:
-    0 6px 24px rgba(0, 0, 0, 0.38),
-    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    0 8px 28px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.03);
   transition:
-    background 0.45s var(--ease-out),
-    border-color 0.28s var(--ease-out),
-    box-shadow 0.28s var(--ease-out);
+    transform 0.32s var(--ease-water),
+    background 0.6s var(--ease-out),
+    border-color 0.25s var(--ease-out),
+    box-shadow 0.32s var(--ease-out);
 }
 
 .oriel-pill:hover {
-  border-color: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 10px 32px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 .oriel-panel {
   background:
-    radial-gradient(100% 60% at 50% 0%, var(--glow), transparent 65%),
+    radial-gradient(110% 58% at 12% 48%, var(--glow), transparent 60%),
+    radial-gradient(110% 58% at 92% 72%, var(--glow-2), transparent 60%),
+    radial-gradient(90% 42% at 50% 0%, rgba(255, 255, 255, 0.05), transparent 65%),
     var(--bg-panel);
-  backdrop-filter: blur(36px) saturate(150%);
-  -webkit-backdrop-filter: blur(36px) saturate(150%);
+  backdrop-filter: blur(42px) saturate(175%);
+  -webkit-backdrop-filter: blur(42px) saturate(175%);
   border: 1px solid var(--edge);
   box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.56),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    0 28px 80px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.oriel-dock-icon {
+  transition: transform 0.28s var(--ease-water), background 0.18s var(--ease-out);
+}
+.oriel-dock-icon:hover {
+  transform: translateY(-2px) scale(1.12);
+}
+.oriel-dock-icon:active {
+  transform: translateY(0px) scale(0.95);
 }
 
 .oriel-card {

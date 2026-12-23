@@ -37,7 +37,7 @@ pub struct AppState {
 }
 
 fn bar_height_px() -> i32 {
-    58
+    50
 }
 
 fn position_bar_window(app: &AppHandle, position: &str) {
@@ -72,6 +72,7 @@ fn update_config(
     if config.hide_windows_taskbar != prev_hide {
         if config.hide_windows_taskbar {
             win32::taskbar::hide_windows_taskbar();
+            win32::taskbar::reclaim_work_area(&config.bar_position, bar_height_px());
         } else {
             win32::taskbar::restore_windows_taskbar();
         }
@@ -81,6 +82,10 @@ fn update_config(
         if let Some(hwnd) = *state.bar_hwnd.lock().unwrap() {
             win32::taskbar::unregister_appbar(hwnd);
             win32::taskbar::register_appbar(hwnd, &config.bar_position, bar_height_px());
+            win32::taskbar::force_bar_bounds(hwnd, &config.bar_position, bar_height_px());
+        }
+        if config.hide_windows_taskbar {
+            win32::taskbar::reclaim_work_area(&config.bar_position, bar_height_px());
         }
     }
     if config.auto_start != prev_autostart {
@@ -183,8 +188,19 @@ fn media_seek(seconds: f64) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn get_app_icon(target: String) -> Option<String> {
+    win32::icons::extract_app_icon_png(&target)
+}
+
+#[tauri::command]
 fn list_windows(include_previews: bool) -> Vec<WindowInfo> {
-    win32::windows::list_windows(include_previews)
+    let mut wins = win32::windows::list_windows(include_previews);
+    for w in &mut wins {
+        if !w.exe_path.is_empty() {
+            w.icon_data_url = win32::icons::extract_app_icon_png(&w.exe_path);
+        }
+    }
+    wins
 }
 
 #[tauri::command]
@@ -346,6 +362,16 @@ fn list_wallpapers() -> Vec<WallpaperEntry> {
 }
 
 #[tauri::command]
+async fn search_wallpapers(
+    query: String,
+    category: String,
+    sorting: String,
+    page: Option<u32>,
+) -> Result<Vec<WallpaperEntry>, String> {
+    widgets::service::search_wallhaven(&query, &category, &sorting, page.unwrap_or(1)).await
+}
+
+#[tauri::command]
 async fn apply_wallpaper(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -444,7 +470,7 @@ fn open_panel(
     let y = if bar_pos == "bottom" {
         sh - bar_height_px() - ph - 8
     } else {
-        bar_height_px() + 6
+        bar_height_px() + 8
     };
 
     let _ = win.set_size(PhysicalSize::new(pw as u32, ph as u32));
@@ -519,7 +545,7 @@ fn quit_app(app: AppHandle, state: State<'_, AppState>) {
 fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<TelemetryService>) {
     // 1. Telemetry loop (1.5s)
     let app_t = app.clone();
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(1500));
         loop {
             tick.tick().await;
@@ -530,7 +556,7 @@ fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<Tele
 
     // 2. Wallpaper change watcher (4s)
     let app_w = app.clone();
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(4));
         loop {
             tick.tick().await;
@@ -553,7 +579,7 @@ fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<Tele
 
     // 3. Notifications + OTP + Upcoming Meeting watcher (3s)
     let app_n = app.clone();
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(3));
         loop {
             tick.tick().await;
@@ -563,7 +589,7 @@ fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<Tele
                 .lock()
                 .unwrap()
                 .otp_extraction_enabled;
-            let fresh = tokio::task::spawn_blocking(move || {
+            let fresh = tauri::async_runtime::spawn_blocking(move || {
                 notify::listener::poll_windows_notifications(otp_enabled)
             })
             .await
@@ -585,7 +611,7 @@ fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<Tele
 
     // 4. SMTC Media + synced lyrics loop (2s)
     let app_m = app.clone();
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(2));
         loop {
             tick.tick().await;
@@ -595,7 +621,7 @@ fn spawn_background_loops(app: AppHandle, db: Arc<Database>, telemetry: Arc<Tele
                 .lock()
                 .unwrap()
                 .lyrics_enabled;
-            if let Ok(mut m) = tokio::task::spawn_blocking(media::smtc::get_media_state).await {
+            if let Ok(mut m) = tauri::async_runtime::spawn_blocking(media::smtc::get_media_state).await {
                 if m.active && lyrics_enabled {
                     let lines = media::lyrics::fetch_synced_lyrics(&m.title, &m.artist).await;
                     m.lyric_line = media::lyrics::current_line(&lines, m.position_secs);
@@ -679,7 +705,10 @@ pub fn run() {
         .as_deref()
         .map(theme::palette::extract_palette_from_path)
         .unwrap_or_default();
-    let initial_apps = index_installed_apps();
+    let mut initial_apps = index_installed_apps();
+    for a in initial_apps.iter_mut().take(48) {
+        a.icon_data_url = win32::icons::extract_app_icon_png(&a.path);
+    }
 
     let state = AppState {
         config: Mutex::new(cfg.clone()),
@@ -712,6 +741,7 @@ pub fn run() {
             get_media,
             media_action,
             media_seek,
+            get_app_icon,
             list_windows,
             activate_window,
             close_window,
@@ -737,6 +767,7 @@ pub fn run() {
             get_weather,
             get_bluetooth_devices,
             list_wallpapers,
+            search_wallpapers,
             apply_wallpaper,
             restore_previous_wallpaper,
             get_headlines,
@@ -755,17 +786,33 @@ pub fn run() {
             let cfg_snap = handle.state::<AppState>().config.lock().unwrap().clone();
 
             position_bar_window(&handle, &cfg_snap.bar_position);
+            if cfg_snap.hide_windows_taskbar {
+                win32::taskbar::hide_windows_taskbar();
+                win32::taskbar::reclaim_work_area(&cfg_snap.bar_position, bar_height_px());
+            }
+
             if let Some(bar) = handle.get_webview_window("bar") {
                 #[cfg(windows)]
                 if let Ok(hwnd) = bar.hwnd() {
                     let raw = hwnd.0 as isize;
                     *handle.state::<AppState>().bar_hwnd.lock().unwrap() = Some(raw);
                     win32::taskbar::register_appbar(raw, &cfg_snap.bar_position, bar_height_px());
+                    // Re-assert exact top/bottom coordinates and reclaimed work area after WebView2 settles
+                    let pos_clone = cfg_snap.bar_position.clone();
+                    let hide_tb = cfg_snap.hide_windows_taskbar;
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(350)).await;
+                        win32::taskbar::force_bar_bounds(raw, &pos_clone, bar_height_px());
+                        if hide_tb {
+                            win32::taskbar::reclaim_work_area(&pos_clone, bar_height_px());
+                        }
+                        tokio::time::sleep(Duration::from_millis(750)).await;
+                        win32::taskbar::force_bar_bounds(raw, &pos_clone, bar_height_px());
+                        if hide_tb {
+                            win32::taskbar::reclaim_work_area(&pos_clone, bar_height_px());
+                        }
+                    });
                 }
-            }
-
-            if cfg_snap.hide_windows_taskbar {
-                win32::taskbar::hide_windows_taskbar();
             }
 
             let _ = setup_tray(&handle);

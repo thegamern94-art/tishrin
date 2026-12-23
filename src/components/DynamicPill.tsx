@@ -105,7 +105,9 @@ export function DynamicPill({
   return (
     <motion.div
       layout
-      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+      transition={{
+        layout: { type: 'spring', stiffness: 320, damping: 24, mass: 0.85 },
+      }}
       onMouseEnter={() => {
         setHovered(true);
         onHoverEnter();

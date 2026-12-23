@@ -183,7 +183,7 @@ export function SearchPanel({
                         <Settings size={15} />
                       </span>
                     ) : (
-                      <AppGlyph name={r.title} size={18} />
+                      <AppGlyph path={r.payload} dataUrl={r.iconDataUrl} name={r.title} size={22} />
                     )}
                     <div className="min-w-0">
                       <div
@@ -225,7 +225,7 @@ export function SearchPanel({
                   }}
                   className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-white/8 text-left cursor-pointer"
                 >
-                  <AppGlyph name={app.name} size={16} />
+                  <AppGlyph path={app.path} dataUrl={app.iconDataUrl} name={app.name} size={20} />
                   <span className="text-[12.5px] text-white truncate">{app.name}</span>
                 </button>
               ))}
@@ -253,7 +253,7 @@ export function SearchPanel({
                     }}
                     className="flex flex-col items-center gap-2 py-3 px-2 rounded-2xl hover:bg-white/8 transition-colors cursor-pointer"
                   >
-                    <AppGlyph iconKey={app.iconKey} name={app.name} size={24} />
+                    <AppGlyph path={app.path} iconKey={app.iconKey} name={app.name} size={28} />
                     <span className="text-[11.5px] text-white truncate w-full text-center">
                       {app.name}
                     </span>

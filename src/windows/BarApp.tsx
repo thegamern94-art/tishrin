@@ -8,7 +8,6 @@ import {
   HardDrive,
   Image as ImageIcon,
   MemoryStick,
-  Search,
   Sparkles,
 } from 'lucide-react';
 import type {
@@ -26,7 +25,7 @@ import type {
 import { api, applyThemePalette, safeListen } from '../lib/tauri';
 import { formatTimeShort, resolvePillMode } from '../lib/pillQueue';
 import { DynamicPill } from '../components/DynamicPill';
-import { AppGlyph, Sparkline } from '../components/Sparkline';
+import { AppGlyph, Sparkline, WindowsLogo } from '../components/Sparkline';
 import { TishrinMascot } from '../components/TishrinMascot';
 
 function formatWorldClock(tz: string, now: Date, use24h: boolean): { city: string; time: string } {
@@ -45,6 +44,7 @@ function formatWorldClock(tz: string, now: Date, use24h: boolean): { city: strin
 }
 
 export function BarApp() {
+  const [theme, setTheme] = useState<ThemePalette | null>(null);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot | null>(null);
   const [media, setMedia] = useState<MediaState | null>(null);
@@ -64,14 +64,14 @@ export function BarApp() {
   // Load initial state & listen to backend events
   useEffect(() => {
     api.getConfig().then(setConfig).catch(() => {});
-    api.getTheme().then(applyThemePalette).catch(() => {});
+    api.getTheme().then((t) => { setTheme(t); applyThemePalette(t); }).catch(() => {});
     api.getTelemetry().then(setTelemetry).catch(() => {});
     api.getMedia().then(setMedia).catch(() => {});
     api.getGithubSummary().then(setGithub).catch(() => {});
 
     const unsubs: Array<() => void> = [];
     safeListen<AppConfig>('config:updated', setConfig).then((u) => unsubs.push(u));
-    safeListen<ThemePalette>('theme:updated', applyThemePalette).then((u) => unsubs.push(u));
+    safeListen<ThemePalette>('theme:updated', (t) => { setTheme(t); applyThemePalette(t); }).then((u) => unsubs.push(u));
     safeListen<TelemetrySnapshot>('telemetry:updated', setTelemetry).then((u) => unsubs.push(u));
     safeListen<MediaState>('media:updated', setMedia).then((u) => unsubs.push(u));
     safeListen<NotificationItem>('notification:new', (n) => {
@@ -251,14 +251,14 @@ export function BarApp() {
 
   return (
     <div
-      className="w-full h-full flex items-center justify-between px-3 gap-2"
+      className="w-full h-full grid grid-cols-[1fr_auto_1fr] items-center px-3 gap-2"
       onMouseEnter={() => setInteractive(false)}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
       {/* LEFT FLOATING PILLS */}
-      <div className="flex items-center gap-1.5 min-w-0">
+      <div className="flex items-center gap-1.5 min-w-0 justify-self-start">
         {leftWidgets.includes('memory') && (
           <button
             onMouseEnter={() => setInteractive(true)}
@@ -321,7 +321,7 @@ export function BarApp() {
         )}
 
         {leftWidgets.includes('status') && (
-          <div className="oriel-pill h-9 rounded-full px-2.5 flex items-center gap-2 text-[11.5px] font-medium tabular-nums whitespace-nowrap">
+          <div className="oriel-pill h-9 rounded-full px-3 flex items-center gap-2 text-[11.5px] font-medium tabular-nums whitespace-nowrap shrink-0">
             <button
               onMouseEnter={() => setInteractive(true)}
               onClick={(e) => openFromEl('calendar', e)}
@@ -332,8 +332,11 @@ export function BarApp() {
                 {now.getDate()}
               </span>
               <span className="text-white">{now.toLocaleDateString([], { weekday: 'short' })}</span>
+              {pillMode !== 'rest' && (
+                <span className="text-[var(--ink-2)] ml-0.5">{formatTimeShort(now, use24h)}</span>
+              )}
             </button>
-            <span className="w-px h-3 bg-white/15" />
+            <span className="w-px h-3 bg-white/15 shrink-0" />
             <button
               onMouseEnter={() => setInteractive(true)}
               onClick={(e) => openFromEl('widget', e, 'weather')}
@@ -346,10 +349,10 @@ export function BarApp() {
             <button
               onMouseEnter={() => setInteractive(true)}
               onClick={(e) => openFromEl('quick_settings', e)}
-              className="flex items-center gap-1 text-[var(--ink-2)] hover:text-white pl-0.5 cursor-pointer"
+              className="flex items-center justify-center pl-1 pr-0.5 cursor-pointer"
               title="Quick Controls"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="w-2 h-2 rounded-full bg-emerald-400" />
             </button>
           </div>
         )}
@@ -381,35 +384,21 @@ export function BarApp() {
       </div>
 
       {/* RIGHT FLOATING PILLS (Start + App Dock + Right Widgets) */}
-      <div className="flex items-center gap-1.5 min-w-0">
-        {/* App Dock pill */}
+      <div className="flex items-center gap-1.5 min-w-0 justify-self-end">
+        {/* App Dock pill (1:1 Oriel: real Windows 11 logo + real extracted native app icons) */}
         <div
           onMouseEnter={() => setInteractive(true)}
-          className="oriel-pill h-9 rounded-full px-2 flex items-center gap-1"
+          className="oriel-pill h-9 rounded-full px-2.5 flex items-center gap-1"
         >
-          {/* Tishrīn Start button with animated mascot! */}
           <button
             onClick={(e) => openFromEl('search', e)}
-            className="h-7 px-2 rounded-full hover:bg-white/10 transition-colors flex items-center justify-center cursor-pointer"
+            className="oriel-dock-icon h-7 w-7 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer"
             title="Start & Search (Win)"
           >
-            <TishrinMascot
-              size={22}
-              mood={mascotMood !== 'idle' ? mascotMood : isLateNight ? 'sleepy' : 'idle'}
-              variant="color"
-              interactive={config?.mascotReactions ?? true}
-            />
+            <WindowsLogo size={16} />
           </button>
 
-          <button
-            onClick={(e) => openFromEl('search', e)}
-            className="w-7 h-7 rounded-full hover:bg-white/10 transition-colors flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer"
-            title="Search (Win)"
-          >
-            <Search size={13.5} />
-          </button>
-
-          <span className="w-px h-4 bg-white/12 mx-0.5" />
+          <span className="w-px h-4 bg-white/14 mx-0.5" />
 
           {pinnedApps.map((app) => {
             const running = isAppRunning(app.name, app.path);
@@ -417,10 +406,10 @@ export function BarApp() {
               <button
                 key={app.id}
                 onClick={() => api.launchTarget(app.path).catch(() => {})}
-                className="relative w-7 h-7 rounded-full hover:bg-white/10 hover:scale-105 transition-all flex items-center justify-center cursor-pointer"
+                className="oriel-dock-icon relative w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer"
                 title={app.name}
               >
-                <AppGlyph iconKey={app.iconKey} name={app.name} size={15} />
+                <AppGlyph path={app.path} iconKey={app.iconKey} name={app.name} size={20} />
                 {running && (
                   <span
                     className="absolute bottom-[1px] w-1 h-1 rounded-full"
@@ -436,10 +425,18 @@ export function BarApp() {
           <button
             onMouseEnter={() => setInteractive(true)}
             onClick={(e) => openFromEl('wallpaper', e)}
-            className="oriel-pill h-9 w-9 rounded-full flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer"
-            title="Wallpaper & Theme"
+            className="oriel-pill oriel-dock-icon h-9 w-9 rounded-full flex items-center justify-center text-[var(--ink-2)] hover:text-white cursor-pointer overflow-hidden p-[3px]"
+            title="Wallpaper & Theme (Wallhaven)"
           >
-            <ImageIcon size={14} />
+            {theme?.wallpaperThumb ? (
+              <img
+                src={theme.wallpaperThumb}
+                alt="Wallpaper"
+                className="w-full h-full rounded-full object-cover ring-1 ring-white/25"
+              />
+            ) : (
+              <ImageIcon size={14} />
+            )}
           </button>
         )}
 
