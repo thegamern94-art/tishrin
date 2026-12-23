@@ -4,129 +4,56 @@ use regex::Regex;
 use std::fs;
 use std::path::PathBuf;
 
-pub fn curated_wallpapers() -> Vec<WallpaperEntry> {
-    vec![
-        WallpaperEntry {
-            id: "starry-night".into(),
-            title: "The Starry Night".into(),
-            artist: "Vincent van Gogh".into(),
-            category: "Top".into(),
-            kind: "painting".into(),
-            resolution: "3840×2160".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/e/ea/Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg/640px-Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/e/ea/Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg/2560px-Van_Gogh_-_Starry_Night_-_Google_Art_Project.jpg".into(),
-        },
-        WallpaperEntry {
-            id: "great-wave".into(),
-            title: "The Great Wave off Kanagawa".into(),
-            artist: "Katsushika Hokusai".into(),
-            category: "Ocean".into(),
-            kind: "painting".into(),
-            resolution: "3840×2160".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a5/Tsunami_by_hokusai_19th_century.jpg/640px-Tsunami_by_hokusai_19th_century.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a5/Tsunami_by_hokusai_19th_century.jpg/2560px-Tsunami_by_hokusai_19th_century.jpg".into(),
-        },
-        WallpaperEntry {
-            id: "cafe-terrace".into(),
-            title: "Café Terrace at Night".into(),
-            artist: "Vincent van Gogh".into(),
-            category: "City".into(),
-            kind: "painting".into(),
-            resolution: "2560×1440".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/0/09/Van_Gogh_-_Terrasse_des_Caf%C3%A9s_an_der_Place_du_Forum_in_Arles_am_Abend1.jpeg/640px-Van_Gogh_-_Terrasse_des_Caf%C3%A9s_an_der_Place_du_Forum_in_Arles_am_Abend1.jpeg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/0/09/Van_Gogh_-_Terrasse_des_Caf%C3%A9s_an_der_Place_du_Forum_in_Arles_am_Abend1.jpeg/1920px-Van_Gogh_-_Terrasse_des_Caf%C3%A9s_an_der_Place_du_Forum_in_Arles_am_Abend1.jpeg".into(),
-        },
-        WallpaperEntry {
-            id: "fine-wind".into(),
-            title: "Fine Wind, Clear Morning".into(),
-            artist: "Katsushika Hokusai".into(),
-            category: "Mountain".into(),
-            kind: "painting".into(),
-            resolution: "3840×2160".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/5/57/Red_Fuji_southern_wind_clear_morning.jpg/640px-Red_Fuji_southern_wind_clear_morning.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/5/57/Red_Fuji_southern_wind_clear_morning.jpg/2560px-Red_Fuji_southern_wind_clear_morning.jpg".into(),
-        },
-        WallpaperEntry {
-            id: "water-lilies".into(),
-            title: "Water Lilies".into(),
-            artist: "Claude Monet".into(),
-            category: "Nature".into(),
-            kind: "painting".into(),
-            resolution: "2560×1440".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/aa/Claude_Monet_-_Water_Lilies_-_1906%2C_Ryerson.jpg/640px-Claude_Monet_-_Water_Lilies_-_1906%2C_Ryerson.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/a/aa/Claude_Monet_-_Water_Lilies_-_1906%2C_Ryerson.jpg/2560px-Claude_Monet_-_Water_Lilies_-_1906%2C_Ryerson.jpg".into(),
-        },
-        WallpaperEntry {
-            id: "the-kiss".into(),
-            title: "The Kiss".into(),
-            artist: "Gustav Klimt".into(),
-            category: "Top".into(),
-            kind: "painting".into(),
-            resolution: "2560×1440".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/40/The_Kiss_-_Gustav_Klimt_-_Google_Cultural_Institute.jpg/640px-The_Kiss_-_Gustav_Klimt_-_Google_Cultural_Institute.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/40/The_Kiss_-_Gustav_Klimt_-_Google_Cultural_Institute.jpg/1920px-The_Kiss_-_Gustav_Klimt_-_Google_Cultural_Institute.jpg".into(),
-        },
-        WallpaperEntry {
-            id: "rhone".into(),
-            title: "Starry Night Over the Rhône".into(),
-            artist: "Vincent van Gogh".into(),
-            category: "Space".into(),
-            kind: "painting".into(),
-            resolution: "3840×2160".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/9/94/Starry_Night_Over_the_Rhone.jpg/640px-Starry_Night_Over_the_Rhone.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/9/94/Starry_Night_Over_the_Rhone.jpg/2560px-Starry_Night_Over_the_Rhone.jpg".into(),
-        },
-        WallpaperEntry {
-            id: "almond-blossom".into(),
-            title: "Almond Blossom".into(),
-            artist: "Vincent van Gogh".into(),
-            category: "Nature".into(),
-            kind: "painting".into(),
-            resolution: "3840×2160".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/6/68/Vincent_van_Gogh_-_Almond_blossom_-_Google_Art_Project.jpg/640px-Vincent_van_Gogh_-_Almond_blossom_-_Google_Art_Project.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/6/68/Vincent_van_Gogh_-_Almond_blossom_-_Google_Art_Project.jpg/2560px-Vincent_van_Gogh_-_Almond_blossom_-_Google_Art_Project.jpg".into(),
-        },
-        WallpaperEntry {
-            id: "oxbow".into(),
-            title: "The Oxbow".into(),
-            artist: "Thomas Cole".into(),
-            category: "Forest".into(),
-            kind: "painting".into(),
-            resolution: "3840×2160".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b8/Cole_Thomas_The_Oxbow_%28The_Connecticut_River_near_Northampton_1836%29.jpg/640px-Cole_Thomas_The_Oxbow_%28The_Connecticut_River_near_Northampton_1836%29.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b8/Cole_Thomas_The_Oxbow_%28The_Connecticut_River_near_Northampton_1836%29.jpg/2560px-Cole_Thomas_The_Oxbow_%28The_Connecticut_River_near_Northampton_1836%29.jpg".into(),
-        },
-        WallpaperEntry {
-            id: "wanderer".into(),
-            title: "Wanderer above the Sea of Fog".into(),
-            artist: "Caspar David Friedrich".into(),
-            category: "Mountain".into(),
-            kind: "painting".into(),
-            resolution: "2560×1440".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b9/Caspar_David_Friedrich_-_Wanderer_above_the_sea_of_fog.jpg/640px-Caspar_David_Friedrich_-_Wanderer_above_the_sea_of_fog.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b9/Caspar_David_Friedrich_-_Wanderer_above_the_sea_of_fog.jpg/1920px-Caspar_David_Friedrich_-_Wanderer_above_the_sea_of_fog.jpg".into(),
-        },
-        WallpaperEntry {
-            id: "sunflowers".into(),
-            title: "Sunflowers".into(),
-            artist: "Vincent van Gogh".into(),
-            category: "Nature".into(),
-            kind: "painting".into(),
-            resolution: "2560×1440".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/46/Vincent_Willem_van_Gogh_127.jpg/640px-Vincent_Willem_van_Gogh_127.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/4/46/Vincent_Willem_van_Gogh_127.jpg/1920px-Vincent_Willem_van_Gogh_127.jpg".into(),
-        },
-        WallpaperEntry {
-            id: "impression-sunrise".into(),
-            title: "Impression, Sunrise".into(),
-            artist: "Claude Monet".into(),
-            category: "Ocean".into(),
-            kind: "painting".into(),
-            resolution: "3840×2160".into(),
-            thumb_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/5/59/Monet_-_Impression%2C_Sunrise.jpg/640px-Monet_-_Impression%2C_Sunrise.jpg".into(),
-            full_url: "https://upload.wikimedia.org/wikipedia/commons/thumb/5/59/Monet_-_Impression%2C_Sunrise.jpg/2560px-Monet_-_Impression%2C_Sunrise.jpg".into(),
-        },
-    ]
+pub async fn search_art_institute(query: &str, page: u32) -> Result<Vec<WallpaperEntry>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("Tishrin/1.0 (https://github.com/tishrin)")
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let q = if query.trim().is_empty() { "landscape" } else { query.trim() };
+    let resp = client
+        .get("https://api.artic.edu/api/v1/artworks/search")
+        .query(&[
+            ("q", q),
+            ("query[term][is_public_domain]", "true"),
+            ("fields", "id,title,artist_title,image_id"),
+            ("limit", "18"),
+            ("page", &page.max(1).to_string()),
+        ])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Art Institute API returned HTTP {}", resp.status()));
+    }
+
+    let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let Some(data) = json.get("data").and_then(|v| v.as_array()) else {
+        return Ok(Vec::new());
+    };
+
+    let entries = data
+        .iter()
+        .filter_map(|item| {
+            let id = item.get("id")?.as_u64()?;
+            let image_id = item.get("image_id")?.as_str()?;
+            let title = item.get("title").and_then(|t| t.as_str()).unwrap_or("Artwork");
+            let artist = item.get("artist_title").and_then(|a| a.as_str()).unwrap_or("Unknown artist");
+            Some(WallpaperEntry {
+                id: format!("aic-{id}"),
+                title: title.to_string(),
+                artist: artist.to_string(),
+                category: "Fine Art".into(),
+                kind: "fineart".into(),
+                resolution: "1600px+".into(),
+                thumb_url: format!("https://www.artic.edu/iiif/2/{image_id}/full/400,/0/default.jpg"),
+                full_url: format!("https://www.artic.edu/iiif/2/{image_id}/full/1686,/0/default.jpg"),
+            })
+        })
+        .collect();
+    Ok(entries)
 }
 
 pub async fn search_wallhaven(

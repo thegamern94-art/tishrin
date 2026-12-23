@@ -393,8 +393,8 @@ fn get_bluetooth_devices() -> Vec<BluetoothDevice> {
 }
 
 #[tauri::command]
-fn list_wallpapers() -> Vec<WallpaperEntry> {
-    widgets::service::curated_wallpapers()
+async fn search_fine_art(query: String, page: Option<u32>) -> Result<Vec<WallpaperEntry>, String> {
+    widgets::service::search_art_institute(&query, page.unwrap_or(1)).await
 }
 
 #[tauri::command]
@@ -513,6 +513,30 @@ fn open_panel(
     let _ = win.set_size(PhysicalSize::new(pw as u32, ph as u32));
     let _ = win.set_position(PhysicalPosition::new(x, y));
     let _ = win.show();
+    #[cfg(windows)]
+    if let Ok(hwnd) = win.hwnd() {
+        unsafe {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+            use windows::Win32::UI::WindowsAndMessaging::{
+                BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
+                SetForegroundWindow,
+            };
+            let target = HWND(hwnd.0 as *mut _);
+            let fg = GetForegroundWindow();
+            let cur_tid = GetCurrentThreadId();
+            let fg_tid = GetWindowThreadProcessId(fg, None);
+            if fg_tid != 0 && fg_tid != cur_tid {
+                let _ = AttachThreadInput(cur_tid, fg_tid, true);
+                let _ = BringWindowToTop(target);
+                let _ = SetForegroundWindow(target);
+                let _ = AttachThreadInput(cur_tid, fg_tid, false);
+            } else {
+                let _ = BringWindowToTop(target);
+                let _ = SetForegroundWindow(target);
+            }
+        }
+    }
     let _ = win.set_focus();
     let _ = app.emit(
         "panel:open",
@@ -808,7 +832,7 @@ pub fn run() {
             show_totp_in_pill,
             get_weather,
             get_bluetooth_devices,
-            list_wallpapers,
+            search_fine_art,
             search_wallpapers,
             apply_wallpaper,
             restore_previous_wallpaper,

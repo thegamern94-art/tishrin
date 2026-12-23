@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import type { AppConfig, PanelOpenPayload, ThemePalette } from '../types/ipc';
 import { api, applyThemePalette, safeListen } from '../lib/tauri';
@@ -14,6 +14,7 @@ import { SettingsPanel } from '../components/panels/SettingsPanel';
 export function PanelApp() {
   const [active, setActive] = useState<PanelOpenPayload>({ panel: 'home' });
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const openedAtRef = useRef<number>(Date.now());
 
   useEffect(() => {
     api.getConfig().then(setConfig).catch(() => {});
@@ -22,14 +23,20 @@ export function PanelApp() {
     const unsubs: Array<() => void> = [];
     safeListen<AppConfig>('config:updated', setConfig).then((u) => unsubs.push(u));
     safeListen<ThemePalette>('theme:updated', applyThemePalette).then((u) => unsubs.push(u));
-    safeListen<PanelOpenPayload>('panel:open', (payload) => setActive(payload)).then((u) => unsubs.push(u));
+    safeListen<PanelOpenPayload>('panel:open', (payload) => {
+      openedAtRef.current = Date.now();
+      setActive(payload);
+    }).then((u) => unsubs.push(u));
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') api.closePanel();
     };
     const onBlur = () => {
-      // Auto-dismiss panel when clicking outside on the desktop
-      window.setTimeout(() => api.closePanel(), 80);
+      // Grace guard prevents transient blur during Win-key / Start-button focus handoff
+      if (Date.now() - openedAtRef.current < 320) return;
+      window.setTimeout(() => {
+        if (!document.hasFocus()) api.closePanel();
+      }, 120);
     };
     window.addEventListener('keydown', onKey);
     window.addEventListener('blur', onBlur);

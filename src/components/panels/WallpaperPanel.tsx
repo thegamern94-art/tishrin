@@ -3,14 +3,16 @@ import { Loader2, Search, Shuffle, Undo2 } from 'lucide-react';
 import type { WallpaperEntry } from '../../types/ipc';
 import { api, applyThemePalette } from '../../lib/tauri';
 
-const CATEGORIES = ['Top', 'New', 'Nature', 'Mountain', 'Ocean', 'Forest', 'Space', 'City', 'Architecture', 'Anime'];
-type SourceMode = 'wallhaven' | 'paintings';
+const WH_CATEGORIES = ['Top', 'New', 'Nature', 'Mountain', 'Ocean', 'Forest', 'Space', 'City', 'Architecture', 'Anime'];
+const ART_CATEGORIES = ['Landscape', 'Impressionism', 'Ocean', 'Forest', 'Night', 'Van Gogh', 'Monet', 'Hokusai'];
+type SourceMode = 'wallhaven' | 'fineart';
 
 export function WallpaperPanel() {
   const [source, setSource] = useState<SourceMode>('wallhaven');
   const [items, setItems] = useState<WallpaperEntry[]>([]);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('Top');
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
@@ -24,34 +26,22 @@ export function WallpaperPanel() {
     nextSource = source,
     nextQuery = query,
     nextCategory = category,
+    nextPage = 1,
     sorting = 'toplist',
+    append = false,
   ) => {
     setLoading(true);
     setStatus('');
     try {
-      if (nextSource === 'paintings') {
-        const list = await api.listWallpapers();
-        const q = nextQuery.trim().toLowerCase();
-        setItems(
-          list.filter((w) => {
-            const catOk = nextCategory === 'Top' || nextCategory === 'New' || w.category === nextCategory;
-            const qOk =
-              !q ||
-              w.title.toLowerCase().includes(q) ||
-              w.artist.toLowerCase().includes(q) ||
-              w.category.toLowerCase().includes(q);
-            return catOk && qOk;
-          }),
-        );
-      } else {
-        const list = await api.searchWallpapers(nextQuery, nextCategory, sorting, 1);
-        setItems(list);
-        if (list.length === 0) setStatus('No wallpapers found on Wallhaven.');
-      }
+      const list =
+        nextSource === 'fineart'
+          ? await api.searchFineArt(nextQuery.trim() || nextCategory, nextPage)
+          : await api.searchWallpapers(nextQuery, nextCategory, sorting, nextPage);
+      setItems((prev) => (append ? [...prev, ...list] : list));
+      setPage(nextPage);
+      if (!append && list.length === 0) setStatus('No results found.');
     } catch (e) {
-      setStatus(`Wallhaven offline — showing classic paintings`);
-      const fallback = await api.listWallpapers().catch(() => []);
-      setItems(fallback);
+      setStatus(`Could not reach ${nextSource === 'fineart' ? 'Art Institute API' : 'Wallhaven'}: ${String(e)}`);
     } finally {
       setLoading(false);
     }
@@ -59,10 +49,16 @@ export function WallpaperPanel() {
 
   useEffect(() => {
     const id = window.setTimeout(() => {
-      loadWallpapers(source, query, category);
+      loadWallpapers(source, query, category, 1, 'toplist', false);
     }, query ? 320 : 0);
     return () => window.clearTimeout(id);
   }, [source, category, query]);
+
+  const switchSource = (next: SourceMode) => {
+    setSource(next);
+    setCategory(next === 'fineart' ? 'Landscape' : 'Top');
+    setPage(1);
+  };
 
   const apply = async (w: WallpaperEntry) => {
     setApplyingId(w.id);
@@ -80,21 +76,25 @@ export function WallpaperPanel() {
   };
 
   const handleSurprise = async () => {
-    if (source === 'wallhaven') {
-      setLoading(true);
-      try {
+    setLoading(true);
+    try {
+      if (source === 'wallhaven') {
         const list = await api.searchWallpapers(query, category, 'random', 1);
         if (list.length > 0) {
           setItems(list);
           await apply(list[0]);
         }
-      } finally {
-        setLoading(false);
+      } else {
+        const randomPage = 1 + Math.floor(Math.random() * 5);
+        const list = await api.searchFineArt(query.trim() || category, randomPage);
+        if (list.length > 0) {
+          setItems(list);
+          await apply(list[Math.floor(Math.random() * list.length)]);
+        }
       }
-      return;
+    } finally {
+      setLoading(false);
     }
-    if (items.length === 0) return;
-    apply(items[Math.floor(Math.random() * items.length)]);
   };
 
   const handleUndo = async () => {
@@ -107,16 +107,22 @@ export function WallpaperPanel() {
     }
   };
 
+  const chips = source === 'fineart' ? ART_CATEGORIES : WH_CATEGORIES;
+
   return (
     <div className="p-4 flex flex-col gap-3 h-full">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="text-[14.5px] font-medium text-white">Wallpaper</h3>
-          <p className="text-[11px] text-[var(--ink-3)]">Live from Wallhaven.cc — every pill follows its colours.</p>
+          <p className="text-[11px] text-[var(--ink-3)]">
+            {source === 'wallhaven'
+              ? 'Live from Wallhaven.cc — every pill follows its colours.'
+              : 'Live public-domain Art Institute of Chicago archive.'}
+          </p>
         </div>
         <div className="flex items-center gap-0.5 bg-white/6 p-0.5 rounded-full shrink-0">
           <button
-            onClick={() => setSource('wallhaven')}
+            onClick={() => switchSource('wallhaven')}
             className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors"
             style={{
               background: source === 'wallhaven' ? 'var(--accent)' : 'transparent',
@@ -126,14 +132,14 @@ export function WallpaperPanel() {
             Wallhaven
           </button>
           <button
-            onClick={() => setSource('paintings')}
+            onClick={() => switchSource('fineart')}
             className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors"
             style={{
-              background: source === 'paintings' ? 'var(--accent)' : 'transparent',
-              color: source === 'paintings' ? 'var(--accent-ink)' : 'var(--ink-2)',
+              background: source === 'fineart' ? 'var(--accent)' : 'transparent',
+              color: source === 'fineart' ? 'var(--accent-ink)' : 'var(--ink-2)',
             }}
           >
-            Paintings
+            Fine Art
           </button>
         </div>
       </div>
@@ -144,7 +150,11 @@ export function WallpaperPanel() {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={source === 'wallhaven' ? 'Search Wallhaven (e.g. misty forest, cyberpunk, minimalist)' : 'Search paintings or artists'}
+          placeholder={
+            source === 'wallhaven'
+              ? 'Search Wallhaven (e.g. misty forest, cyberpunk, minimalist)'
+              : 'Search museum archive (e.g. Monet, Japan, sea)'
+          }
           className="flex-1 bg-transparent text-[12.5px] text-white placeholder:text-[var(--ink-3)] outline-none"
         />
         {loading && <Loader2 size={14} className="text-[var(--ink-2)] animate-spin shrink-0" />}
@@ -152,10 +162,13 @@ export function WallpaperPanel() {
 
       {/* Category chips */}
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0 pb-0.5">
-        {CATEGORIES.map((c) => (
+        {chips.map((c) => (
           <button
             key={c}
-            onClick={() => setCategory(c)}
+            onClick={() => {
+              setQuery('');
+              setCategory(c);
+            }}
             className="px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer"
             style={{
               background: category === c ? 'var(--accent)' : 'rgba(255,255,255,0.07)',
@@ -174,7 +187,7 @@ export function WallpaperPanel() {
             key={w.id}
             onClick={() => apply(w)}
             className="group relative w-full h-[108px] rounded-xl overflow-hidden border border-white/10 hover:border-white/45 transition-all cursor-pointer bg-white/5 shrink-0"
-            title={`${w.title} (${w.resolution})`}
+            title={`${w.title}${w.artist ? ` — ${w.artist}` : ''} (${w.resolution})`}
           >
             <img
               src={w.thumbUrl}
@@ -195,6 +208,16 @@ export function WallpaperPanel() {
             )}
           </button>
         ))}
+
+        {items.length > 0 && (
+          <button
+            onClick={() => loadWallpapers(source, query, category, page + 1, 'toplist', true)}
+            disabled={loading}
+            className="col-span-3 py-2 rounded-xl bg-white/6 hover:bg-white/12 text-[11.5px] font-medium text-[var(--ink-2)] hover:text-white cursor-pointer"
+          >
+            {loading ? 'Loading…' : `Load more from ${source === 'fineart' ? 'Art Institute' : 'Wallhaven'}`}
+          </button>
+        )}
       </div>
 
       {/* Footer actions */}

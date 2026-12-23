@@ -34,8 +34,20 @@ export function SearchPanel({
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    inputRef.current?.focus();
+    const focusInput = () => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    };
+    focusInput();
+    const raf = requestAnimationFrame(focusInput);
+    const t = window.setTimeout(focusInput, 60);
+    const t2 = window.setTimeout(focusInput, 180);
     api.listApps().then(setAllApps).catch(() => {});
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+      window.clearTimeout(t2);
+    };
   }, []);
 
   useEffect(() => {
@@ -104,7 +116,8 @@ export function SearchPanel({
       setSelectedIdx((i) => (i - 1 + results.length) % results.length);
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      executeResult(results[selectedIdx]);
+      const target = results[selectedIdx] ?? results[0];
+      if (target) executeResult(target);
     }
   };
 

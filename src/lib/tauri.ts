@@ -91,7 +91,8 @@ export const api = {
     safeInvoke<void>('show_totp_in_pill', { code, issuer, secondsRemaining }),
   getWeather: (city: string) => safeInvoke<WeatherData>('get_weather', { city }),
   getBluetoothDevices: () => safeInvoke<BluetoothDevice[]>('get_bluetooth_devices', undefined, []),
-  listWallpapers: () => safeInvoke<WallpaperEntry[]>('list_wallpapers', undefined, []),
+  searchFineArt: (query: string, page = 1) =>
+    safeInvoke<WallpaperEntry[]>('search_fine_art', { query, page }, []),
   searchWallpapers: (query: string, category: string, sorting: string, page = 1) =>
     safeInvoke<WallpaperEntry[]>('search_wallpapers', { query, category, sorting, page }, []),
   applyWallpaper: (id: string, url: string) => safeInvoke<ThemePalette>('apply_wallpaper', { id, url }),

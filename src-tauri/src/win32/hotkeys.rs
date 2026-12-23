@@ -18,19 +18,29 @@ mod imp {
         Foundation::{LPARAM, LRESULT, WPARAM},
         UI::{
             Input::KeyboardAndMouse::{
-                GetAsyncKeyState, VK_LMENU, VK_LWIN, VK_RMENU, VK_RWIN, VK_SHIFT, VK_TAB,
+                keybd_event, GetAsyncKeyState, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LMENU, VK_LWIN,
+                VK_RMENU, VK_RWIN, VK_SHIFT, VK_TAB,
             },
             WindowsAndMessaging::{
                 CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW,
-                TranslateMessage, HHOOK, KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN,
-                WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+                TranslateMessage, HHOOK, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL,
+                WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
             },
         },
     };
 
+    // Unassigned virtual key code used by PowerToys / AutoHotkey to mask bare Win taps
+    // so Explorer does not open the stock Start menu while Win key-up releases cleanly.
+    const VK_MENU_MASK: u8 = 0xE8;
+
     static WIN_DOWN: AtomicBool = AtomicBool::new(false);
     static WIN_CHORD_USED: AtomicBool = AtomicBool::new(false);
     static SWITCHER_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+    unsafe fn send_mask_key() {
+        keybd_event(VK_MENU_MASK, 0, Default::default(), 0);
+        keybd_event(VK_MENU_MASK, 0, KEYEVENTF_KEYUP, 0);
+    }
 
     unsafe extern "system" fn ll_keyboard_proc(
         code: i32,
@@ -39,13 +49,19 @@ mod imp {
     ) -> LRESULT {
         if code >= 0 {
             let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+
+            // Ignore our own synthetic mask keystrokes
+            if (kb.flags.0 & LLKHF_INJECTED.0) != 0 || kb.vkCode == VK_MENU_MASK as u32 {
+                return CallNextHookEx(HHOOK::default(), code, wparam, lparam);
+            }
+
             let msg = wparam.0 as u32;
             let vk = kb.vkCode;
             let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
             let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
             let is_win = vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32;
 
-            // Track bare Win tap vs Win+<key> combo
+            // Track bare Win tap vs Win+<key> combo WITHOUT ever leaving Win stuck down
             if INTERCEPT_WIN.load(Ordering::Relaxed) {
                 if is_win && is_down {
                     WIN_DOWN.store(true, Ordering::Relaxed);
@@ -56,16 +72,16 @@ mod imp {
                     let chord = WIN_CHORD_USED.swap(false, Ordering::Relaxed);
                     let was_down = WIN_DOWN.swap(false, Ordering::Relaxed);
                     if was_down && !chord {
+                        send_mask_key();
                         if let Some(app) = APP_HANDLE.get() {
                             let _ = app.emit("hotkey:search", ());
                         }
-                        // Swallow the bare Win key-up so Windows Start menu stays closed
-                        return LRESULT(1);
+                        // IMPORTANT: always pass Win key-up through so modifier state clears!
                     }
                 }
             }
 
-            // Intercept Alt+Tab / Alt+Shift+Tab
+            // Intercept Alt+Tab / Alt+Shift+Tab cleanly
             if INTERCEPT_ALT_TAB.load(Ordering::Relaxed) {
                 let alt_down = (GetAsyncKeyState(VK_LMENU.0 as i32) as u16 & 0x8000) != 0
                     || (GetAsyncKeyState(VK_RMENU.0 as i32) as u16 & 0x8000) != 0;
@@ -86,6 +102,8 @@ mod imp {
                     }
                 }
             }
+
+            let _ = VIRTUAL_KEY(0);
         }
         CallNextHookEx(HHOOK::default(), code, wparam, lparam)
     }
