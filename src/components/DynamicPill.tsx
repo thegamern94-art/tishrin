@@ -162,10 +162,11 @@ export function DynamicPill({
           >
             {mascotEnabled && (
               <TishrinMascot
-                size={20}
+                size={26}
                 mood={hovered ? 'wink' : 'idle'}
                 variant="color"
-                interactive={false}
+                lively={true}
+                interactive={true}
               />
             )}
             <span className="text-[var(--ink-2)] tabular-nums">

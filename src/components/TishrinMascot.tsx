@@ -9,12 +9,14 @@ import blinkLight from '../assets/mascot/blink-light.png';
 import sleepyLight from '../assets/mascot/sleepy-light.png';
 
 export type MascotMood = 'idle' | 'wink' | 'blink' | 'sleepy' | 'music' | 'happy';
+type Gesture = 'none' | 'hop' | 'chuckle' | 'peek' | 'sway' | 'yawn';
 
 interface TishrinMascotProps {
   mood?: MascotMood;
   size?: number;
   variant?: 'color' | 'light';
   interactive?: boolean;
+  lively?: boolean; // Enables autonomous idle gestures (chuckle, peek, sway, yawn, double-blink)
   className?: string;
   title?: string;
 }
@@ -34,73 +36,166 @@ const LIGHT_FRAMES = {
 };
 
 /**
- * Animated Tishrīn mascot (the smiling terracotta leaf-ت without wordmark).
- * Uses the 4 Nano Banana sprite frames with natural periodic blinking,
- * hover winking, click bounce/happy reaction, and music grooving.
+ * Living animated Tishrīn mascot (the smiling terracotta leaf-ت without wordmark).
+ * The curved line + leaf acts as a playful mouth/expression: it blinks, double-blinks,
+ * winks, chuckles, peeks toward the clock, gently sways its leaf, stretches/yawns,
+ * hops on click with tiny sparkles, and grooves while music plays!
  */
 export function TishrinMascot({
   mood = 'idle',
   size = 24,
   variant = 'color',
   interactive = true,
+  lively = false,
   className = '',
   title = 'Tishrīn',
 }: TishrinMascotProps) {
   const [frame, setFrame] = useState<'idle' | 'wink' | 'blink' | 'sleepy'>('idle');
-  const [hopping, setHopping] = useState(false);
+  const [gesture, setGesture] = useState<Gesture>('none');
+  const [sparkKey, setSparkKey] = useState(0);
   const [hovered, setHovered] = useState(false);
 
-  // Sync external mood & schedule natural periodic blinks when idle
+  const playSparkle = () => setSparkKey((k) => k + 1);
+
   useEffect(() => {
     if (mood === 'sleepy') {
       setFrame('sleepy');
-      return;
+      if (!lively) return;
+      const t = window.setInterval(() => {
+        setGesture('yawn');
+        window.setTimeout(() => setGesture('none'), 1400);
+      }, 14_000);
+      return () => window.clearInterval(t);
     }
+
     if (mood === 'happy') {
       setFrame('blink');
-      setHopping(true);
-      const t = window.setTimeout(() => setHopping(false), 600);
+      setGesture('hop');
+      playSparkle();
+      const t = window.setTimeout(() => setGesture('none'), 650);
       return () => window.clearTimeout(t);
     }
+
     if (mood === 'wink') {
       setFrame('wink');
       return;
     }
+
     if (hovered && interactive) {
       setFrame('wink');
+      setGesture('sway');
       return;
     }
 
     setFrame('idle');
-    let blinkTimeout: number | undefined;
-    let resetTimeout: number | undefined;
+    setGesture('none');
 
-    const scheduleBlink = () => {
-      const delay = mood === 'music' ? 2600 + Math.random() * 1800 : 3800 + Math.random() * 3400;
-      blinkTimeout = window.setTimeout(() => {
-        setFrame(Math.random() > 0.72 ? 'wink' : 'blink');
-        resetTimeout = window.setTimeout(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    let sub1: number | undefined;
+    let sub2: number | undefined;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      const wait = lively ? 3600 + Math.random() * 4400 : 4200 + Math.random() * 3400;
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        const r = Math.random();
+
+        if (!lively || r < 0.30) {
+          // Single soft blink
+          setFrame('blink');
+          sub1 = window.setTimeout(() => {
+            if (!cancelled) setFrame('idle');
+            scheduleNext();
+          }, 190);
+        } else if (r < 0.48) {
+          // Cute double blink
+          setFrame('blink');
+          sub1 = window.setTimeout(() => {
+            if (cancelled) return;
+            setFrame('idle');
+            sub2 = window.setTimeout(() => {
+              if (cancelled) return;
+              setFrame('blink');
+              window.setTimeout(() => {
+                if (!cancelled) setFrame('idle');
+                scheduleNext();
+              }, 160);
+            }, 130);
+          }, 150);
+        } else if (r < 0.64) {
+          // Playful wink + leaf sway
+          setFrame('wink');
+          setGesture('sway');
+          sub1 = window.setTimeout(() => {
+            if (!cancelled) {
+              setFrame('idle');
+              setGesture('none');
+            }
+            scheduleNext();
+          }, 950);
+        } else if (r < 0.80) {
+          // Happy leaf-mouth chuckle!
+          setFrame('blink');
+          setGesture('chuckle');
+          playSparkle();
+          sub1 = window.setTimeout(() => {
+            if (!cancelled) {
+              setFrame('idle');
+              setGesture('none');
+            }
+            scheduleNext();
+          }, 900);
+        } else if (r < 0.92) {
+          // Curious peek toward the clock beside it
           setFrame('idle');
-          scheduleBlink();
-        }, 210);
-      }, delay);
+          setGesture('peek');
+          sub1 = window.setTimeout(() => {
+            if (!cancelled) setGesture('none');
+            scheduleNext();
+          }, 1650);
+        } else {
+          // Cozy little stretch/yawn
+          setFrame('sleepy');
+          setGesture('yawn');
+          sub1 = window.setTimeout(() => {
+            if (!cancelled) {
+              setFrame('idle');
+              setGesture('none');
+            }
+            scheduleNext();
+          }, 1400);
+        }
+      }, wait);
     };
-    scheduleBlink();
 
+    scheduleNext();
     return () => {
-      if (blinkTimeout) window.clearTimeout(blinkTimeout);
-      if (resetTimeout) window.clearTimeout(resetTimeout);
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+      if (sub1) window.clearTimeout(sub1);
+      if (sub2) window.clearTimeout(sub2);
     };
-  }, [mood, hovered, interactive]);
+  }, [mood, hovered, interactive, lively]);
 
   const sprites = variant === 'light' ? LIGHT_FRAMES : COLOR_FRAMES;
-  const animClass = hopping
-    ? 'mascot-hop'
-    : mood === 'music'
-      ? 'mascot-groove'
-      : mood === 'sleepy'
-        ? ''
-        : 'mascot-breathe';
+  const animClass =
+    gesture === 'hop'
+      ? 'mascot-hop'
+      : gesture === 'chuckle'
+        ? 'mascot-chuckle'
+        : gesture === 'peek'
+          ? 'mascot-peek'
+          : gesture === 'sway'
+            ? 'mascot-sway'
+            : gesture === 'yawn'
+              ? 'mascot-yawn'
+              : mood === 'music'
+                ? 'mascot-groove'
+                : mood === 'sleepy'
+                  ? ''
+                  : 'mascot-breathe';
 
   return (
     <span
@@ -110,13 +205,14 @@ export function TishrinMascot({
       onClick={() => {
         if (!interactive) return;
         setFrame('blink');
-        setHopping(true);
+        setGesture('hop');
+        playSparkle();
         window.setTimeout(() => {
-          setHopping(false);
+          setGesture('none');
           setFrame(hovered ? 'wink' : 'idle');
-        }, 560);
+        }, 620);
       }}
-      className={`inline-flex items-center justify-center shrink-0 ${className}`}
+      className={`relative inline-flex items-center justify-center shrink-0 ${className}`}
       style={{ width: size, height: Math.round(size * 0.68) }}
     >
       <img
@@ -125,12 +221,21 @@ export function TishrinMascot({
         draggable={false}
         className={`w-full h-full object-contain transition-transform duration-150 ${animClass}`}
         style={{
+          transformOrigin: '52% 72%',
           filter:
             variant === 'color'
-              ? 'drop-shadow(0 1px 4px rgba(164, 68, 37, 0.35))'
+              ? 'drop-shadow(0 1px 5px rgba(180, 74, 42, 0.45))'
               : 'drop-shadow(0 1px 3px rgba(0, 0, 0, 0.35))',
         }}
       />
+      {/* Tiny celebratory sparkles on chuckle / hop */}
+      {sparkKey > 0 && (
+        <span key={sparkKey} className="pointer-events-none absolute inset-0 overflow-visible">
+          <span className="mascot-sparkle" style={{ top: 0, left: 2, ['--sx' as string]: '-7px', ['--sy' as string]: '-7px' }} />
+          <span className="mascot-sparkle" style={{ top: 0, right: 0, ['--sx' as string]: '8px', ['--sy' as string]: '-6px' }} />
+          <span className="mascot-sparkle" style={{ top: 4, left: '50%', ['--sx' as string]: '0px', ['--sy' as string]: '-9px' }} />
+        </span>
+      )}
     </span>
   );
 }

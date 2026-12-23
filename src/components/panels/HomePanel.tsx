@@ -127,7 +127,8 @@ export function HomePanel({
             </h2>
             {config?.mascotEnabled !== false && (
               <TishrinMascot
-                size={24}
+                size={28}
+                lively={true}
                 mood={mascotHappy ? 'happy' : media?.playing ? 'music' : now.getHours() >= 23 || now.getHours() < 6 ? 'sleepy' : 'idle'}
               />
             )}

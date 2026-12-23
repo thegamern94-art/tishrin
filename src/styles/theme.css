@@ -158,26 +158,61 @@ body,
   animation: marquee-slide 6s linear infinite alternate;
 }
 
-/* Gentle mascot idle float & leaf sway */
+/* Living Tishrīn mascot animations (GPU-composited, silky 60fps) */
 @keyframes mascot-breathe {
-  0%, 100% { transform: translateY(0px) rotate(0deg) scale(1); }
-  50% { transform: translateY(-1.5px) rotate(-2deg) scale(1.03); }
+  0%, 100% { transform: translateY(0px) rotate(0deg) scale(1, 1); }
+  50% { transform: translateY(-1.4px) rotate(-2deg) scale(1.03, 1.04); }
 }
 @keyframes mascot-hop {
-  0%, 100% { transform: translateY(0px) rotate(0deg) scale(1); }
-  35% { transform: translateY(-4px) rotate(4deg) scale(1.09); }
-  70% { transform: translateY(-1px) rotate(-3deg) scale(1.02); }
+  0% { transform: translateY(0px) rotate(0deg) scale(1, 1); }
+  22% { transform: translateY(1.5px) scale(1.12, 0.88); }
+  52% { transform: translateY(-5px) rotate(5deg) scale(0.95, 1.1); }
+  78% { transform: translateY(-1px) rotate(-3deg) scale(1.03, 0.98); }
+  100% { transform: translateY(0px) rotate(0deg) scale(1, 1); }
 }
 @keyframes mascot-groove {
-  0%, 100% { transform: rotate(-4deg) translateY(0px); }
-  50% { transform: rotate(4deg) translateY(-1.5px); }
+  0%, 100% { transform: rotate(-5deg) translateY(0px) scale(1.02, 0.98); }
+  50% { transform: rotate(5deg) translateY(-2px) scale(0.98, 1.05); }
 }
-.mascot-breathe {
-  animation: mascot-breathe 3.6s ease-in-out infinite;
+@keyframes mascot-chuckle {
+  0%, 100% { transform: translateY(0px) rotate(0deg) scale(1, 1); }
+  20% { transform: translateY(-2.5px) rotate(-4deg) scale(1.07, 0.94); }
+  40% { transform: translateY(0.5px) rotate(4deg) scale(0.96, 1.06); }
+  60% { transform: translateY(-2px) rotate(-3deg) scale(1.06, 0.95); }
+  80% { transform: translateY(0.5px) rotate(2deg) scale(0.98, 1.03); }
 }
-.mascot-hop {
-  animation: mascot-hop 0.55s var(--ease-spring) 1;
+@keyframes mascot-peek {
+  0%, 100% { transform: translateX(0px) rotate(0deg); }
+  25%, 70% { transform: translateX(3px) translateY(-1px) rotate(6deg) scale(1.04); }
 }
-.mascot-groove {
-  animation: mascot-groove 0.95s ease-in-out infinite;
+@keyframes mascot-sway {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-7deg) translateY(-1px); }
+  60% { transform: rotate(6deg) translateY(-0.5px); }
+}
+@keyframes mascot-yawn {
+  0%, 100% { transform: scale(1, 1) translateY(0px) rotate(0deg); }
+  35%, 65% { transform: scale(0.92, 1.15) translateY(-1.5px) rotate(-3deg); }
+}
+.mascot-breathe { animation: mascot-breathe 3.6s ease-in-out infinite; }
+.mascot-hop { animation: mascot-hop 0.62s var(--ease-spring) 1; }
+.mascot-groove { animation: mascot-groove 0.92s ease-in-out infinite; }
+.mascot-chuckle { animation: mascot-chuckle 0.85s ease-in-out 1; }
+.mascot-peek { animation: mascot-peek 1.6s var(--ease-water) 1; }
+.mascot-sway { animation: mascot-sway 1.4s ease-in-out 1; }
+.mascot-yawn { animation: mascot-yawn 1.35s ease-in-out 1; }
+
+@keyframes mascot-sparkle {
+  0% { opacity: 0; transform: translate(0, 0) scale(0.4); }
+  35% { opacity: 1; transform: translate(var(--sx), var(--sy)) scale(1); }
+  100% { opacity: 0; transform: translate(calc(var(--sx) * 1.5), calc(var(--sy) * 1.5)) scale(0.2); }
+}
+.mascot-sparkle {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  pointer-events: none;
+  animation: mascot-sparkle 0.65s ease-out forwards;
 }
