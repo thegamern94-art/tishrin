@@ -398,11 +398,11 @@ impl AppState {
             });
         }
 
-        // Bluetooth audio headset watcher (4s — pops up AirPods/Soundcore-style card on connect + once at startup if connected)
+        // Bluetooth audio headset watcher (8s — pops up AirPods/Soundcore-style card on connect + once at startup if connected)
         {
             let st = self.clone();
             self.rt.spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_secs(4));
+                let mut tick = tokio::time::interval(Duration::from_secs(8));
                 let mut prev_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
                 loop {
                     tick.tick().await;
