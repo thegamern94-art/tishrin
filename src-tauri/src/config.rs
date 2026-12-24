@@ -81,6 +81,8 @@ pub struct AppConfig {
     pub ai_usage_migrated: bool,
     #[serde(default)]
     pub wallpaper_history: Vec<String>,
+    #[serde(default = "default_true")]
+    pub auto_update: bool,
 }
 
 impl Default for AppConfig {
@@ -156,6 +158,7 @@ impl Default for AppConfig {
             qc_actions: default_qc_actions(),
             ai_usage_migrated: true,
             wallpaper_history: Vec::new(),
+            auto_update: true,
         }
     }
 }

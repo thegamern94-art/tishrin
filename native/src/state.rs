@@ -82,6 +82,7 @@ pub struct SharedData {
     pub backdrop_bytes: Option<Vec<u8>>,
     pub pending_bt_popup: Option<BluetoothDevice>,
     pub bt_devices: Vec<BluetoothDevice>,
+    pub update_status: crate::updater::UpdateStatus,
     pub bar_hwnd: isize,
     pub panel_hwnd: isize,
     pub switcher_hwnd: isize,
@@ -130,6 +131,7 @@ impl AppState {
                 backdrop_bytes: None,
                 pending_bt_popup: None,
                 bt_devices: Vec::new(),
+                update_status: crate::updater::UpdateStatus::Idle,
                 bar_hwnd: 0,
                 panel_hwnd: 0,
                 switcher_hwnd: 0,
@@ -429,6 +431,117 @@ impl AppState {
                 }
             });
         }
+
+        // Auto-update checker (15s after startup, then every 6h when enabled)
+        {
+            let st = self.clone();
+            self.rt.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(15)).await;
+                let mut tick = tokio::time::interval(Duration::from_secs(6 * 3600));
+                loop {
+                    tick.tick().await;
+                    let enabled = st.data.lock().unwrap().config.auto_update;
+                    if enabled {
+                        st.check_for_updates(false);
+                    }
+                }
+            });
+        }
+    }
+
+    pub fn check_for_updates(self: &Arc<Self>, manual: bool) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            {
+                let mut d = st.data.lock().unwrap();
+                if matches!(
+                    d.update_status,
+                    crate::updater::UpdateStatus::Checking
+                        | crate::updater::UpdateStatus::Downloading(_)
+                        | crate::updater::UpdateStatus::Installing
+                ) {
+                    return;
+                }
+                d.update_status = crate::updater::UpdateStatus::Checking;
+            }
+            st.notify_redraw();
+
+            match crate::updater::check_latest_release().await {
+                Ok(Some(info)) => {
+                    let tag = info.tag.clone();
+                    let now_ms = chrono::Utc::now().timestamp_millis() as u64;
+                    let mut d = st.data.lock().unwrap();
+                    d.update_status = crate::updater::UpdateStatus::Available(info);
+                    d.toast = Some((
+                        NotificationItem {
+                            id: format!("upd:{tag}"),
+                            app_name: "Tishrīn".into(),
+                            title: "Update available".into(),
+                            body: format!("{tag} is ready · Settings → About"),
+                            timestamp_ms: now_ms as i64,
+                            otp_code: None,
+                            otp_expires_ms: None,
+                        },
+                        now_ms + 7500,
+                    ));
+                }
+                Ok(None) => {
+                    st.data.lock().unwrap().update_status = crate::updater::UpdateStatus::UpToDate;
+                }
+                Err(e) => {
+                    let mut d = st.data.lock().unwrap();
+                    d.update_status = if manual {
+                        crate::updater::UpdateStatus::Error(e)
+                    } else {
+                        crate::updater::UpdateStatus::Idle
+                    };
+                }
+            }
+            st.notify_redraw();
+        });
+    }
+
+    pub fn install_update(self: &Arc<Self>) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            let info = {
+                let mut d = st.data.lock().unwrap();
+                match d.update_status.clone() {
+                    crate::updater::UpdateStatus::Available(info) => {
+                        d.update_status = crate::updater::UpdateStatus::Downloading(info.clone());
+                        info
+                    }
+                    _ => return,
+                }
+            };
+            st.notify_redraw();
+
+            match crate::updater::download_update_binary(&info).await {
+                Ok(pending) => {
+                    st.data.lock().unwrap().update_status = crate::updater::UpdateStatus::Installing;
+                    st.notify_redraw();
+                    match crate::updater::spawn_self_replace_and_relaunch(&pending) {
+                        Ok(()) => {
+                            let hwnd_raw = st.data.lock().unwrap().bar_hwnd;
+                            if hwnd_raw != 0 {
+                                unsafe {
+                                    let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_APP_QUIT, WPARAM(0), LPARAM(0));
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            st.data.lock().unwrap().update_status =
+                                crate::updater::UpdateStatus::Error(e);
+                            st.notify_redraw();
+                        }
+                    }
+                }
+                Err(e) => {
+                    st.data.lock().unwrap().update_status = crate::updater::UpdateStatus::Error(e);
+                    st.notify_redraw();
+                }
+            }
+        });
     }
 
     pub fn refresh_ai_usage(self: &Arc<Self>) {

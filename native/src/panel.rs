@@ -1048,6 +1048,7 @@ impl PanelView {
                     ("Animated Tishrīn mascot", cfg.mascot_enabled, "cfg:mascot"),
                     ("Synced song lyrics (LRCLIB)", cfg.lyrics_enabled, "cfg:lyrics"),
                     ("24-hour clock", cfg.time_format_24h, "cfg:24h"),
+                    ("Auto-check for updates", cfg.auto_update, "cfg:auto_upd"),
                 ] {
                     self.draw_toggle_row(p, Rect::new(18.0, cy, w - 36.0, 44.0), lbl, on, accent, id);
                     cy += 52.0;
@@ -1113,9 +1114,65 @@ impl PanelView {
                 }
             }
             _ => {
-                p.draw_text("Tishrīn Native 2.0", Rect::new(18.0, cy + 16.0, w - 36.0, 28.0), 20.0, 600, Color::WHITE, Align::Left, false);
-                p.draw_text("Pure Rust · Win32 + Direct2D + DirectWrite", Rect::new(18.0, cy + 48.0, w - 36.0, 20.0), 12.5, 500, accent, Align::Left, false);
-                p.draw_text("Zero WebView2 · Zero Chromium · Instant launch · Under 50 MB RAM.", Rect::new(18.0, cy + 78.0, w - 36.0, 40.0), 12.0, 400, Color::INK2, Align::Left, true);
+                let upd = state.data.lock().unwrap().update_status.clone();
+                p.draw_text(
+                    &format!("Tishrīn Native v{}", crate::updater::APP_VERSION),
+                    Rect::new(18.0, cy + 8.0, w - 36.0, 28.0),
+                    20.0,
+                    600,
+                    Color::WHITE,
+                    Align::Left,
+                    false,
+                );
+                p.draw_text("Pure Rust · Win32 + Direct2D + DirectWrite", Rect::new(18.0, cy + 38.0, w - 36.0, 20.0), 12.5, 500, accent, Align::Left, false);
+                p.draw_text("Zero WebView2 · Zero Chromium · Instant launch · Under 50 MB RAM.", Rect::new(18.0, cy + 62.0, w - 36.0, 22.0), 11.5, 400, Color::INK2, Align::Left, false);
+
+                // Auto-Updater Card
+                let card = Rect::new(18.0, cy + 100.0, w - 36.0, 118.0);
+                p.fill_rounded(card, 16.0, Color::CARD);
+                p.stroke_rounded(card, 16.0, Color::rgba(255, 255, 255, 0.10), 1.0);
+                p.draw_text("Updates", Rect::new(card.x + 16.0, card.y + 12.0, 120.0, 20.0), 13.0, 600, Color::WHITE, Align::Left, false);
+
+                let (status_txt, status_col) = match &upd {
+                    crate::updater::UpdateStatus::Idle => ("Ready to check GitHub Releases".to_string(), Color::INK2),
+                    crate::updater::UpdateStatus::Checking => ("Checking for updates…".to_string(), accent),
+                    crate::updater::UpdateStatus::UpToDate => (format!("You're up to date (v{})", crate::updater::APP_VERSION), Color::EMERALD),
+                    crate::updater::UpdateStatus::Available(info) => {
+                        let mb = if info.size_bytes > 0 { format!(" · {:.1} MB", info.size_bytes as f64 / 1_048_576.0) } else { String::new() };
+                        (format!("New version {} available{mb}", info.tag), Color::SKY)
+                    }
+                    crate::updater::UpdateStatus::Downloading(info) => (format!("Downloading {}…", info.tag), accent),
+                    crate::updater::UpdateStatus::Installing => ("Installing & restarting…".to_string(), Color::EMERALD),
+                    crate::updater::UpdateStatus::Error(e) => (e.clone(), Color::ROSE),
+                };
+                p.draw_text(&status_txt, Rect::new(card.x + 16.0, card.y + 36.0, card.w - 32.0, 22.0), 11.5, 500, status_col, Align::Left, false);
+
+                let btn_y = card.y + 70.0;
+                let chk_r = Rect::new(card.x + 16.0, btn_y, 142.0, 32.0);
+                p.fill_rounded(chk_r, 16.0, Color::CARD_HOVER);
+                p.draw_text("Check for updates", chk_r, 11.5, 600, Color::WHITE, Align::Center, false);
+                self.hits.push(HitRegion { rect: chk_r, id: "upd:check".into(), tooltip: None });
+
+                if let crate::updater::UpdateStatus::Available(info) = &upd {
+                    let ins_r = Rect::new(card.x + 168.0, btn_y, 144.0, 32.0);
+                    p.fill_rounded(ins_r, 16.0, Color::SKY);
+                    p.draw_text("Install & restart", ins_r, 11.5, 700, Color::rgb(12, 16, 24), Align::Center, false);
+                    self.hits.push(HitRegion { rect: ins_r, id: "upd:install".into(), tooltip: Some("Download and restart".into()) });
+
+                    let lnk_r = Rect::new(card.x + 322.0, btn_y, 110.0, 32.0);
+                    p.fill_rounded(lnk_r, 16.0, Color::CARD);
+                    p.draw_text("Notes ↗", lnk_r, 11.0, 500, Color::INK2, Align::Center, false);
+                    self.hits.push(HitRegion { rect: lnk_r, id: format!("upd:open:{}", info.page_url), tooltip: None });
+                }
+
+                let repo_r = Rect::new(18.0, h - 48.0, 176.0, 32.0);
+                p.fill_rounded(repo_r, 16.0, Color::CARD);
+                p.draw_text("Open GitHub Releases ↗", repo_r, 11.0, 500, Color::INK2, Align::Center, false);
+                self.hits.push(HitRegion {
+                    rect: repo_r,
+                    id: "upd:open:https://github.com/thegamern94-art/tishrin/releases".into(),
+                    tooltip: None,
+                });
             }
         }
     }
@@ -1361,6 +1418,20 @@ impl PanelView {
             "cfg:24h" => {
                 state.data.lock().unwrap().config.time_format_24h ^= true;
                 state.save_config();
+            }
+            "cfg:auto_upd" => {
+                state.data.lock().unwrap().config.auto_update ^= true;
+                state.save_config();
+            }
+            "upd:check" => {
+                state.check_for_updates(true);
+            }
+            "upd:install" => {
+                state.install_update();
+            }
+            s if s.starts_with("upd:open:") => {
+                let url = &s[9..];
+                let _ = win32::tray::launch_target(url);
             }
             "cfg:qc_wifi" => {
                 state.data.lock().unwrap().config.qc_show_wifi ^= true;

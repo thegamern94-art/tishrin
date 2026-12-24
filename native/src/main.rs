@@ -71,6 +71,7 @@ mod hotkeys;
 mod panel;
 mod state;
 mod switcher;
+mod updater;
 
 use bar::{handle_direct_bar_action, id_to_panel, BarView, BAR_HEIGHT};
 use bt_popup::{BtPopupView, BT_POPUP_H, BT_POPUP_W};
