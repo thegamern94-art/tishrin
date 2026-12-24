@@ -66,10 +66,7 @@ impl PanelView {
             PanelKind::Network => (392, 412),
             PanelKind::Gpu => (388, 308),
             PanelKind::Temp => {
-                let n = state
-                    .data
-                    .lock()
-                    .unwrap()
+                let n = d
                     .telemetry
                     .as_ref()
                     .map(|t| t.temps.len() as i32)
