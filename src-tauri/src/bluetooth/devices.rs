@@ -15,7 +15,10 @@ pub fn list_bluetooth_devices() -> Vec<BluetoothDevice> {
 $bt = @(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue | Where-Object {
   $_.FriendlyName -and $_.FriendlyName -notmatch 'Enumerator|Adapter|Transport|Service|AVRCP|Generic|Protocol|Wireless Bluetooth'
 })
-if ($bt.Count -eq 0) { exit 0 }
+$hid = @(Get-PnpDevice -Class HIDClass,XboxComposite -Status OK -ErrorAction SilentlyContinue | Where-Object {
+  $_.FriendlyName -match 'DualSense|Wireless Controller|PlayStation|DualShock|Xbox' -or
+  $_.InstanceId -match 'VID_054C&PID_0CE6|VID_054C&PID_0DF2|VID_054C&PID_09CC|VID_045E&PID_0B12|VID_045E&PID_0B13|VID_045E&PID_02FD|VID_045E&PID_02EA|VID_045E&PID_02E0|VID_045E&PID_028E'
+})
 $ep = @(Get-PnpDevice -Class AudioEndpoint -Status OK -ErrorAction SilentlyContinue)
 $hfp = @(Get-PnpDevice -Class System -Status OK -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'Hands-Free AG|Hands-Free' })
 $res = @()
@@ -37,7 +40,19 @@ foreach ($d in $bt) {
       $bat = (Get-PnpDeviceProperty -InstanceId $m.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue).Data
     }
   }
-  $res += [PSCustomObject]@{ id = $d.InstanceId; name = $n; battery = $bat }
+  $res += [PSCustomObject]@{ id = $d.InstanceId; name = $n; battery = $bat; kind = 'bt' }
+}
+foreach ($c in $hid) {
+  $n = $c.FriendlyName
+  if (-not $n) { $n = 'Game Controller' }
+  $id = $c.InstanceId
+  if ($id -match 'VID_054C&PID_0DF2') { $n = 'DualSense Edge' }
+  elseif ($id -match 'VID_054C&PID_0CE6') { $n = 'DualSense Wireless Controller' }
+  elseif ($id -match 'VID_054C&PID_09CC') { $n = 'DUALSHOCK 4' }
+  elseif ($id -match 'VID_045E&PID_0B1') { $n = 'Xbox Wireless Controller' }
+  elseif ($id -match 'VID_045E&PID_02') { $n = 'Xbox Controller' }
+  $bat = (Get-PnpDeviceProperty -InstanceId $id -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue).Data
+  $res += [PSCustomObject]@{ id = $id; name = $n; battery = $bat; kind = 'hid' }
 }
 if ($res.Count -gt 0) { $res | ConvertTo-Json -Compress }
 "#;
@@ -80,28 +95,49 @@ if ($res.Count -gt 0) { $res | ConvertTo-Json -Compress }
             let battery_single = item["battery"]
                 .as_u64()
                 .and_then(|b| if b <= 100 { Some(b as u8) } else { None });
-            let is_audio = low.contains("soundcore")
-                || low.contains("r60i")
-                || low.contains("liberty")
-                || low.contains("anker")
-                || low.contains("airpods")
-                || low.contains("earbud")
-                || low.contains("buds")
-                || low.contains("headphone")
-                || low.contains("headset")
-                || low.contains("wh-")
-                || low.contains("wf-")
-                || low.contains("bose")
-                || low.contains("beats")
-                || low.contains("sony")
-                || low.contains("jbl")
-                || low.contains("sennheiser")
-                || low.contains("audio")
-                || low.contains("speaker");
+            let id_low = id.to_lowercase();
+            let is_ps5 = low.contains("dualsense")
+                || low.contains("dualshock")
+                || low.contains("playstation")
+                || low.contains("ps5")
+                || id_low.contains("vid_054c")
+                || low == "wireless controller";
+            let is_xbox = low.contains("xbox")
+                || id_low.contains("vid_045e&pid_0b1")
+                || id_low.contains("vid_045e&pid_02");
+            let is_audio = !is_ps5
+                && !is_xbox
+                && (low.contains("soundcore")
+                    || low.contains("r60i")
+                    || low.contains("liberty")
+                    || low.contains("anker")
+                    || low.contains("airpods")
+                    || low.contains("earbud")
+                    || low.contains("buds")
+                    || low.contains("headphone")
+                    || low.contains("headset")
+                    || low.contains("wh-")
+                    || low.contains("wf-")
+                    || low.contains("bose")
+                    || low.contains("beats")
+                    || low.contains("sony")
+                    || low.contains("jbl")
+                    || low.contains("sennheiser")
+                    || low.contains("audio")
+                    || low.contains("speaker"));
+            let category = if is_ps5 {
+                "controller_ps5"
+            } else if is_xbox {
+                "controller_xbox"
+            } else if is_audio {
+                "audio"
+            } else {
+                "device"
+            };
             out_devices.push(BluetoothDevice {
                 id,
                 name,
-                category: if is_audio { "audio".into() } else { "device".into() },
+                category: category.into(),
                 connected: true,
                 battery_left: None,
                 battery_right: None,

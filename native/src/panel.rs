@@ -169,7 +169,8 @@ impl PanelView {
         let base = Color::from_hex(&pal.base, 0.90);
         let wp_accent = Color::from_hex(&pal.accent, 1.0);
         let wp_accent2 = Color::from_hex(&pal.accent2, 1.0);
-        // Signature vivid Oriel liquid-glass glow pair per widget card
+        // Follow the active wallpaper palette across Quick Controls / Audio / Home / Settings;
+        // keep subtle semantic accents on dedicated telemetry cards.
         let (panel_g1, panel_g2, accent) = match self.kind {
             PanelKind::AiUsage => (Color::rgb(36, 136, 255), Color::rgb(126, 194, 255), Color::rgb(56, 152, 255)),
             PanelKind::Cpu => (Color::rgb(109, 124, 255), Color::rgb(158, 107, 255), Color::rgb(120, 132, 255)),
@@ -178,9 +179,6 @@ impl PanelView {
             PanelKind::Network => (Color::rgb(52, 211, 153), Color::rgb(56, 189, 248), Color::rgb(52, 211, 153)),
             PanelKind::Temp => (Color::rgb(245, 158, 11), Color::rgb(251, 113, 133), Color::rgb(249, 173, 56)),
             PanelKind::Disk => (Color::rgb(249, 115, 22), Color::rgb(224, 122, 71), Color::rgb(249, 130, 52)),
-            PanelKind::QuickControls | PanelKind::AudioOutputs => {
-                (Color::rgb(249, 223, 104), Color::rgb(183, 243, 107), Color::rgb(249, 223, 104))
-            }
             _ => (wp_accent, wp_accent2, wp_accent),
         };
 
@@ -659,6 +657,19 @@ impl PanelView {
         let mut cy = 72.0;
         let show_wifi = cfg.qc_show_wifi;
         let show_bt = cfg.qc_show_bluetooth;
+        let accent_lum = 0.2126 * accent.r + 0.7152 * accent.g + 0.0722 * accent.b;
+        let on_accent = if accent_lum > 0.56 {
+            Color::rgb(17, 18, 22)
+        } else {
+            Color::WHITE
+        };
+        let on_accent_chip = if accent_lum > 0.56 {
+            Color::rgba(0, 0, 0, 0.80)
+        } else {
+            Color::rgba(0, 0, 0, 0.32)
+        };
+        let on_accent_icon = if accent_lum > 0.56 { accent } else { Color::WHITE };
+
         if show_wifi || show_bt {
             let cols = if show_wifi && show_bt { 2.0 } else { 1.0 };
             let tw = (w - 32.0 - if cols == 2.0 { 10.0 } else { 0.0 }) / cols;
@@ -668,13 +679,13 @@ impl PanelView {
                 let r = Rect::new(tx, cy, tw, 102.0);
                 p.fill_rounded(r, 20.0, if on { accent } else { Color::CARD });
                 let ic = Rect::new(r.x + 14.0, r.y + 14.0, 32.0, 32.0);
-                p.fill_circle(ic.x + 16.0, ic.y + 16.0, 16.0, if on { Color::rgba(0, 0, 0, 0.82) } else { Color::rgba(255, 255, 255, 0.12) });
-                p.icon_wifi(ic.x + 16.0, ic.y + 16.0, 15.0, if on { accent } else { Color::WHITE });
+                p.fill_circle(ic.x + 16.0, ic.y + 16.0, 16.0, if on { on_accent_chip } else { Color::rgba(255, 255, 255, 0.12) });
+                p.icon_wifi(ic.x + 16.0, ic.y + 16.0, 15.0, if on { on_accent_icon } else { Color::WHITE });
                 let chev = Rect::new(r.x + r.w - 34.0, r.y + 14.0, 22.0, 22.0);
-                p.icon_chevron_right(chev.x + 11.0, chev.y + 11.0, 13.0, if on { Color::rgba(0, 0, 0, 0.65) } else { Color::INK3 });
-                let txt_c = if on { Color::rgb(17, 18, 22) } else { Color::WHITE };
+                p.icon_chevron_right(chev.x + 11.0, chev.y + 11.0, 13.0, if on { on_accent.with_alpha(0.68) } else { Color::INK3 });
+                let txt_c = if on { on_accent } else { Color::WHITE };
                 p.draw_text("Wi-Fi", Rect::new(r.x + 14.0, r.y + 58.0, r.w - 28.0, 20.0), 13.5, 600, txt_c, Align::Left, false);
-                p.draw_text(if ctrl.is_none() { "Checking…" } else if on { "On" } else { "Off" }, Rect::new(r.x + 14.0, r.y + 76.0, r.w - 28.0, 16.0), 11.0, 400, txt_c.with_alpha(0.75), Align::Left, false);
+                p.draw_text(if ctrl.is_none() { "Checking…" } else if on { "On" } else { "Off" }, Rect::new(r.x + 14.0, r.y + 76.0, r.w - 28.0, 16.0), 11.0, 400, txt_c.with_alpha(0.78), Align::Left, false);
                 self.hits.push(HitRegion { rect: r, id: "qc:wifi".into(), tooltip: Some("Toggle Wi-Fi".into()) });
                 self.hits.push(HitRegion { rect: chev, id: "act:wifi_settings".into(), tooltip: Some("Wi-Fi networks".into()) });
                 tx += tw + 10.0;
@@ -684,13 +695,13 @@ impl PanelView {
                 let r = Rect::new(tx, cy, tw, 102.0);
                 p.fill_rounded(r, 20.0, if on { accent } else { Color::CARD });
                 let ic = Rect::new(r.x + 14.0, r.y + 14.0, 32.0, 32.0);
-                p.fill_circle(ic.x + 16.0, ic.y + 16.0, 16.0, if on { Color::rgba(0, 0, 0, 0.82) } else { Color::rgba(255, 255, 255, 0.12) });
-                p.icon_bt(ic.x + 16.0, ic.y + 16.0, 15.0, if on { accent } else { Color::WHITE });
+                p.fill_circle(ic.x + 16.0, ic.y + 16.0, 16.0, if on { on_accent_chip } else { Color::rgba(255, 255, 255, 0.12) });
+                p.icon_bt(ic.x + 16.0, ic.y + 16.0, 15.0, if on { on_accent_icon } else { Color::WHITE });
                 let chev = Rect::new(r.x + r.w - 34.0, r.y + 14.0, 22.0, 22.0);
-                p.icon_chevron_right(chev.x + 11.0, chev.y + 11.0, 13.0, if on { Color::rgba(0, 0, 0, 0.65) } else { Color::INK3 });
-                let txt_c = if on { Color::rgb(17, 18, 22) } else { Color::WHITE };
+                p.icon_chevron_right(chev.x + 11.0, chev.y + 11.0, 13.0, if on { on_accent.with_alpha(0.68) } else { Color::INK3 });
+                let txt_c = if on { on_accent } else { Color::WHITE };
                 p.draw_text("Bluetooth", Rect::new(r.x + 14.0, r.y + 58.0, r.w - 28.0, 20.0), 13.5, 600, txt_c, Align::Left, false);
-                p.draw_text(if ctrl.is_none() { "Checking…" } else if on { "On" } else { "Off" }, Rect::new(r.x + 14.0, r.y + 76.0, r.w - 28.0, 16.0), 11.0, 400, txt_c.with_alpha(0.75), Align::Left, false);
+                p.draw_text(if ctrl.is_none() { "Checking…" } else if on { "On" } else { "Off" }, Rect::new(r.x + 14.0, r.y + 76.0, r.w - 28.0, 16.0), 11.0, 400, txt_c.with_alpha(0.78), Align::Left, false);
                 self.hits.push(HitRegion { rect: r, id: "qc:bt".into(), tooltip: Some("Toggle Bluetooth".into()) });
                 self.hits.push(HitRegion { rect: chev, id: "act:bt_settings".into(), tooltip: Some("Bluetooth devices".into()) });
             }
@@ -704,8 +715,8 @@ impl PanelView {
             let bv = ctrl.as_ref().and_then(|c| c.brightness).unwrap_or(70);
             let br = Rect::new(16.0, cy, w - 72.0, 36.0);
             p.fill_rounded(br, 14.0, Color::rgba(255, 255, 255, 0.10));
-            p.fill_rounded(Rect::new(br.x, br.y, (br.w * bv as f32 / 100.0).max(20.0), br.h), 14.0, Color::rgb(183, 243, 107));
-            p.draw_text("☀", Rect::new(br.x + 10.0, br.y, 20.0, br.h), 13.0, 600, Color::rgb(24, 24, 27), Align::Left, false);
+            p.fill_rounded(Rect::new(br.x, br.y, (br.w * bv as f32 / 100.0).max(20.0), br.h), 14.0, accent);
+            p.draw_text("☀", Rect::new(br.x + 10.0, br.y, 20.0, br.h), 13.0, 600, on_accent, Align::Left, false);
             p.draw_text(&format!("{bv}"), Rect::new(w - 50.0, cy, 34.0, 36.0), 12.5, 600, Color::INK2, Align::Right, false);
             self.hits.push(HitRegion { rect: br, id: "qc:bri".into(), tooltip: None });
             cy += 44.0;

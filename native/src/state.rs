@@ -29,6 +29,8 @@ pub const MASCOT_WINK: &[u8] = include_bytes!("../../src/assets/mascot/wink.png"
 pub const MASCOT_SLEEPY: &[u8] = include_bytes!("../../src/assets/mascot/sleepy.png");
 pub const MASCOT_IDLE_LIGHT: &[u8] = include_bytes!("../../src/assets/mascot/idle-light.png");
 pub const EARBUDS_SOUNDCORE: &[u8] = include_bytes!("../../src/assets/bluetooth/soundcore-r60i.png");
+pub const CONTROLLER_PS5: &[u8] = include_bytes!("../../src/assets/bluetooth/dualsense-ps5.png");
+pub const CONTROLLER_XBOX: &[u8] = include_bytes!("../../src/assets/bluetooth/xbox-controller.png");
 
 #[derive(Clone, Debug)]
 pub struct ActiveTimer {
@@ -415,7 +417,11 @@ impl AppState {
                     let cur_ids: std::collections::HashSet<String> =
                         devs.iter().map(|d| d.id.clone()).collect();
                     for d in &devs {
-                        if d.category == "audio" && !prev_ids.contains(&d.id) {
+                        let popup_kind = matches!(
+                            d.category.as_str(),
+                            "audio" | "controller_ps5" | "controller_xbox"
+                        );
+                        if popup_kind && !prev_ids.contains(&d.id) {
                             newly_connected = Some(d.clone());
                             break;
                         }

@@ -1,6 +1,6 @@
 use crate::gfx::{Align, Color, GfxContext, LayeredSurface, Painter, Rect};
 use crate::models::BluetoothDevice;
-use crate::state::{AppState, EARBUDS_SOUNDCORE};
+use crate::state::{AppState, CONTROLLER_PS5, CONTROLLER_XBOX, EARBUDS_SOUNDCORE};
 use crate::bar::BAR_HEIGHT;
 use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
@@ -148,38 +148,79 @@ impl BtPopupView {
                 gfx,
                 backdrop,
             };
-            // Crystal-clear deep obsidian glass card with subtle sky-blue / warm-amber prism rim (1:1 Oriel AirPods look)
+            let is_ps5 = dev.category == "controller_ps5";
+            let is_xbox = dev.category == "controller_xbox";
+            let is_ctrl = is_ps5 || is_xbox;
+            let (label_color, glow1, glow2, rim_color, asset_key, asset_bytes, draw_w, draw_h, draw_y) =
+                if is_ps5 {
+                    (
+                        Color::rgb(96, 165, 250),
+                        Color::rgba(59, 130, 246, 0.90),
+                        Color::rgba(147, 197, 253, 0.65),
+                        Color::rgba(120, 178, 255, 0.42),
+                        "bt:dualsense_ps5",
+                        CONTROLLER_PS5,
+                        118.0,
+                        98.0,
+                        17.0,
+                    )
+                } else if is_xbox {
+                    (
+                        Color::rgb(74, 222, 128),
+                        Color::rgba(34, 197, 94, 0.90),
+                        Color::rgba(134, 239, 172, 0.55),
+                        Color::rgba(74, 222, 128, 0.40),
+                        "bt:xbox_ctrl",
+                        CONTROLLER_XBOX,
+                        116.0,
+                        98.0,
+                        17.0,
+                    )
+                } else {
+                    (
+                        Color::rgb(86, 180, 255),
+                        Color::rgba(82, 178, 255, 0.85),
+                        Color::rgba(255, 194, 118, 0.65),
+                        Color::rgba(130, 195, 255, 0.34),
+                        "bt:soundcore_r60i",
+                        EARBUDS_SOUNDCORE,
+                        126.0,
+                        92.0,
+                        20.0,
+                    )
+                };
+
+            // Crystal-clear deep obsidian glass card with device-matched prism rim
             p.glass_panel(
                 r,
                 28.0,
                 Color::rgba(10, 10, 13, 0.72),
-                Color::rgba(82, 178, 255, 0.85),
-                Color::rgba(255, 194, 118, 0.65),
+                glow1,
+                glow2,
             );
-            // Extra razor-sharp chromatic rim glow along top-left sky & bottom-left amber edge
             p.stroke_rounded(
                 Rect::new(0.75, 0.75, w - 1.5, h - 1.5),
                 27.25,
-                Color::rgba(130, 195, 255, 0.34),
+                rim_color,
                 1.1,
             );
 
-            // Left: floating glossy Soundcore R60i NC earbuds cutout
+            // Left: floating studio cutout (White Soundcore / PS5 DualSense / Xbox Controller)
             let bob = (self.float_t * 2.2).sin() * 2.4;
-            if let Some(bmp) = self.surface.get_or_load_bytes("bt:soundcore_r60i", EARBUDS_SOUNDCORE) {
-                p.draw_bitmap(&bmp, Rect::new(20.0, 22.0 + bob, 126.0, 84.0));
+            if let Some(bmp) = self.surface.get_or_load_bytes(asset_key, asset_bytes) {
+                p.draw_bitmap(&bmp, Rect::new(22.0, draw_y + bob, draw_w, draw_h));
             } else {
-                p.icon_bt(82.0, h / 2.0, 26.0, Color::rgb(86, 180, 255));
+                p.icon_bt(82.0, h / 2.0, 26.0, label_color);
             }
 
             // Right: Connected label + Device name + Real battery bar(s)
-            let tx = 160.0;
+            let tx = 158.0;
             p.draw_text(
                 "Connected",
                 Rect::new(tx, 26.0, w - tx - 20.0, 18.0),
                 12.5,
                 600,
-                Color::rgb(86, 180, 255),
+                label_color,
                 Align::Left,
                 false,
             );
@@ -225,15 +266,17 @@ impl BtPopupView {
                     Align::Left,
                     false,
                 );
-                // Honest Case indicator (Windows HFP does not expose Soundcore case telemetry)
-                p.draw_text("Case", Rect::new(tx, 98.0, 48.0, 18.0), 11.5, 500, Color::INK3, Align::Left, false);
-                let br = Rect::new(tx + 50.0, 101.0, 26.0, 12.0);
-                p.stroke_rounded(br, 4.0, Color::rgba(255, 255, 255, 0.25), 1.1);
-                p.fill_rounded(Rect::new(br.x + 27.5, br.y + 3.5, 2.2, 5.0), 1.0, Color::rgba(255, 255, 255, 0.25));
-                p.draw_text("—", Rect::new(br.x + 35.0, 98.0, 140.0, 18.0), 11.5, 500, Color::INK3, Align::Left, false);
+                if !is_ctrl {
+                    // Honest Case indicator (Windows HFP does not expose Soundcore case telemetry)
+                    p.draw_text("Case", Rect::new(tx, 98.0, 48.0, 18.0), 11.5, 500, Color::INK3, Align::Left, false);
+                    let br = Rect::new(tx + 50.0, 101.0, 26.0, 12.0);
+                    p.stroke_rounded(br, 4.0, Color::rgba(255, 255, 255, 0.25), 1.1);
+                    p.fill_rounded(Rect::new(br.x + 27.5, br.y + 3.5, 2.2, 5.0), 1.0, Color::rgba(255, 255, 255, 0.25));
+                    p.draw_text("—", Rect::new(br.x + 35.0, 98.0, 140.0, 18.0), 11.5, 500, Color::INK3, Align::Left, false);
+                }
             } else {
                 p.draw_text(
-                    "Audio output ready",
+                    if is_ctrl { "Ready to play" } else { "Audio output ready" },
                     Rect::new(tx, 80.0, w - tx - 20.0, 18.0),
                     12.0,
                     500,

@@ -89,6 +89,7 @@ pub fn extract_palette_from_path(path: &str) -> ThemePalette {
     pal
 }
 
+#[allow(dead_code)]
 fn color_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     let dr = a[0] - b[0];
     let dg = a[1] - b[1];
@@ -116,14 +117,15 @@ pub fn palette_from_pixels(pixels: &[[f32; 3]], wallpaper_path: Option<String>) 
     let mut sum_b = 0.0f32;
     let mut sum_lum = 0.0f32;
 
-    // Split left-half and right-half vibrant colors for lush dual-glow glass like Oriel
-    let mid = pixels.len() / 2;
-    let mut best1 = [201.0f32, 98.0, 60.0];
-    let mut score1 = 0.0f32;
-    let mut best2 = [86.0f32, 126.0, 212.0];
-    let mut score2 = 0.0f32;
+    // 12-hue-bucket frequency x saturation weighting so the extracted accent reflects the
+    // wallpaper's TRUE dominant color (never a random 1-pixel outlier!).
+    let mut bin_w = [0.0f32; 12];
+    let mut bin_r = [0.0f32; 12];
+    let mut bin_g = [0.0f32; 12];
+    let mut bin_b = [0.0f32; 12];
+    let mut total_sat_weight = 0.0f32;
 
-    for (i, p) in pixels.iter().enumerate() {
+    for p in pixels.iter() {
         let (r, g, b) = (p[0], p[1], p[2]);
         sum_r += r;
         sum_g += g;
@@ -133,23 +135,33 @@ pub fn palette_from_pixels(pixels: &[[f32; 3]], wallpaper_path: Option<String>) 
 
         let max_c = r.max(g).max(b);
         let min_c = r.min(g).min(b);
-        let sat = if max_c > 0.0 { (max_c - min_c) / max_c } else { 0.0 };
-        let mid_lum_bonus = 1.0 - ((lum - 132.0).abs() / 132.0).clamp(0.0, 1.0);
-        let score = sat * 0.78 + mid_lum_bonus * 0.22;
-
-        if max_c > 55.0 && score > score1 {
-            score1 = score;
-            best1 = *p;
+        let delta = max_c - min_c;
+        if max_c < 35.0 || delta < 18.0 {
+            continue;
         }
-        if i >= mid / 2 && max_c > 55.0 && score > score2 && color_distance(*p, best1) > 70.0 {
-            score2 = score;
-            best2 = *p;
+        let sat = delta / max_c;
+        if sat < 0.16 {
+            continue;
         }
-    }
-
-    // Fallback secondary color if wallpaper is monochromatic
-    if score2 < 0.05 {
-        best2 = [best1[2] * 0.7 + 40.0, best1[0] * 0.5 + 40.0, best1[1] * 0.8 + 60.0];
+        // Compute hue in [0, 360)
+        let mut h = if (max_c - r).abs() < 0.001 {
+            ((g - b) / delta).rem_euclid(6.0)
+        } else if (max_c - g).abs() < 0.001 {
+            (b - r) / delta + 2.0
+        } else {
+            (r - g) / delta + 4.0
+        } * 60.0;
+        if h >= 360.0 {
+            h = 0.0;
+        }
+        let bi = ((h / 30.0) as usize).min(11);
+        let mid_bonus = 1.0 - ((lum - 128.0).abs() / 160.0).clamp(0.0, 0.7);
+        let w = sat * sat * mid_bonus;
+        bin_w[bi] += w;
+        bin_r[bi] += r * w;
+        bin_g[bi] += g * w;
+        bin_b[bi] += b * w;
+        total_sat_weight += w;
     }
 
     let n = pixels.len() as f32;
@@ -157,6 +169,51 @@ pub fn palette_from_pixels(pixels: &[[f32; 3]], wallpaper_path: Option<String>) 
     let avg_g = sum_g / n;
     let avg_b = sum_b / n;
     let avg_lum = sum_lum / n;
+
+    // Pick dominant hue bucket; fall back to Tishrīn's signature terracotta on monochrome/dark wallpapers!
+    let (best1, best2) = if total_sat_weight < n * 0.004 {
+        ([212.0f32, 104.0, 64.0], [232.0f32, 168.0, 108.0])
+    } else {
+        let mut idx1 = 0usize;
+        for i in 1..12 {
+            if bin_w[i] > bin_w[idx1] {
+                idx1 = i;
+            }
+        }
+        let c1 = [
+            bin_r[idx1] / bin_w[idx1].max(0.001),
+            bin_g[idx1] / bin_w[idx1].max(0.001),
+            bin_b[idx1] / bin_w[idx1].max(0.001),
+        ];
+        // Second distinct dominant bucket (at least 2 hue steps away)
+        let mut idx2 = None;
+        let mut w2 = 0.0f32;
+        for i in 0..12 {
+            let circ = {
+                let d = idx1.abs_diff(i);
+                d.min(12 - d)
+            };
+            if circ >= 2 && bin_w[i] > w2 {
+                w2 = bin_w[i];
+                idx2 = Some(i);
+            }
+        }
+        let c2 = if let Some(i2) = idx2.filter(|_| w2 > bin_w[idx1] * 0.14) {
+            [
+                bin_r[i2] / bin_w[i2].max(0.001),
+                bin_g[i2] / bin_w[i2].max(0.001),
+                bin_b[i2] / bin_w[i2].max(0.001),
+            ]
+        } else {
+            // Subtle analogous warm complement from dominant color
+            [
+                (c1[0] * 0.8 + 42.0).min(240.0),
+                (c1[1] * 0.85 + 24.0).min(240.0),
+                (c1[2] * 0.9 + 30.0).min(240.0),
+            ]
+        };
+        (c1, c2)
+    };
 
     // Deep obsidian ink tinted subtly by the wallpaper (exact Oriel glass feel!)
     let pill_r = (avg_r * 0.14 + 7.0).round().clamp(6.0, 32.0) as u8;
