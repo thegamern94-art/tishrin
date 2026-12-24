@@ -10,6 +10,7 @@ pub struct UpdateInfo {
     pub tag: String,
     pub download_url: String,
     pub page_url: String,
+    #[allow(dead_code)]
     pub notes: String,
     pub size_bytes: u64,
 }
