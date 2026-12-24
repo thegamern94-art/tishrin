@@ -506,13 +506,12 @@ impl<'a> Painter<'a> {
         self.draw_bitmap_rounded_src(&bd.bmp, Rect::new(sx, sy, sx2 - sx, sy2 - sy), r, rad);
     }
 
-    /// Apple Liquid Glass capsule with real frosted wallpaper refraction behind it,
-    /// vivid dual-hue internal glow, top specular sheen, bottom bounce, Fresnel dual rim,
-    /// and cursor-reactive spotlight.
+    /// Apple Liquid Glass capsule: crystal-clear dark obsidian tint over frosted wallpaper
+    /// refraction, subtle chromatic edge prism glow, razor-sharp Fresnel hairline (zero milky grey!).
     pub fn glass_pill_lit(
         &self,
         r: Rect,
-        base: Color,
+        _base: Color,
         glow1: Color,
         glow2: Color,
         hover_mix: f32,
@@ -522,44 +521,35 @@ impl<'a> Painter<'a> {
         let hm = hover_mix.clamp(0.0, 1.0);
         // Real Gaussian-blurred desktop wallpaper slice aligned to this pill's screen coordinates
         self.draw_backdrop_slice(r, rad);
-        // Translucent frosted obsidian glass tint (rich contrast, zero sharp text bleed-through)
-        self.fill_rounded(r, rad, base.with_alpha(0.68 + hm * 0.06));
-        // Vivid dual-hue ambient glows
+        // Deep crystal-clear dark glass tint (rich, clear, never milky grey!)
+        self.fill_rounded(r, rad, Color::rgba(6, 7, 10, 0.56 + hm * 0.06));
+        // Subtle chromatic corner glow (like real optical glass refraction)
         self.draw_radial_glow(
             r,
             rad,
-            r.x + r.w * 0.16,
+            r.x + r.w * 0.14,
             r.y + r.h * 0.55,
-            r.w * 0.62,
-            r.h * 1.65,
-            glow1.with_alpha(0.28 + hm * 0.12),
+            r.w * 0.48,
+            r.h * 1.4,
+            glow1.with_alpha(0.20 + hm * 0.12),
         );
         self.draw_radial_glow(
             r,
             rad,
-            r.x + r.w * 0.85,
+            r.x + r.w * 0.86,
             r.y + r.h * 0.45,
-            r.w * 0.58,
-            r.h * 1.55,
-            glow2.with_alpha(0.24 + hm * 0.10),
+            r.w * 0.45,
+            r.h * 1.35,
+            glow2.with_alpha(0.16 + hm * 0.10),
         );
-        // Top liquid specular highlight sheen
+        // Whisper-thin top optical specular edge (kept tight so glass stays crystal clear!)
         self.draw_linear_sheen(
             r,
             rad,
             r.y,
-            r.y + r.h * 0.52,
-            Color::rgba(255, 255, 255, 0.18 + hm * 0.08),
+            r.y + r.h * 0.28,
+            Color::rgba(255, 255, 255, 0.09 + hm * 0.06),
             Color::rgba(255, 255, 255, 0.0),
-        );
-        // Bottom curved internal bounce glow
-        self.draw_linear_sheen(
-            r,
-            rad,
-            r.y + r.h * 0.72,
-            r.y + r.h,
-            Color::rgba(255, 255, 255, 0.0),
-            Color::rgba(255, 255, 255, 0.08 + hm * 0.05),
         );
         // Cursor-reactive liquid spotlight gliding under the mouse
         if let Some(cx) = cursor_x {
@@ -569,64 +559,43 @@ impl<'a> Painter<'a> {
                     rad,
                     cx,
                     r.y + r.h * 0.35,
-                    (r.h * 1.6).max(46.0),
-                    r.h * 1.3,
-                    Color::rgba(255, 255, 255, 0.24 * (0.4 + hm * 0.6)),
+                    (r.h * 1.5).max(44.0),
+                    r.h * 1.2,
+                    Color::rgba(255, 255, 255, 0.18 * (0.4 + hm * 0.6)),
                 );
             }
         }
-        // Crisp Fresnel dual rim
+        // Razor-sharp Fresnel optical rim
         self.stroke_rounded(
             Rect::new(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0),
             (rad - 0.5).max(1.0),
-            Color::rgba(255, 255, 255, 0.22 + hm * 0.20),
+            Color::rgba(255, 255, 255, 0.24 + hm * 0.22),
             1.0,
-        );
-        self.stroke_rounded(
-            Rect::new(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0),
-            (rad - 1.5).max(1.0),
-            Color::rgba(255, 255, 255, 0.07 + hm * 0.06),
-            0.75,
         );
     }
 
-    pub fn glass_panel(&self, r: Rect, rad: f32, base: Color, glow1: Color, glow2: Color) {
+    pub fn glass_panel(&self, r: Rect, rad: f32, _base: Color, glow1: Color, glow2: Color) {
         // Real Gaussian-blurred desktop wallpaper slice aligned to this panel's screen coordinates
         self.draw_backdrop_slice(r, rad);
-        // Rich obsidian frosted tint prevents sharp text from windows behind bleeding through
-        self.fill_rounded(r, rad, base.with_alpha(0.76));
-        self.draw_radial_glow(r, rad, r.x + r.w * 0.14, r.y + r.h * 0.18, r.w * 0.92, r.h * 0.58, glow1.with_alpha(0.32));
-        self.draw_radial_glow(r, rad, r.x + r.w * 0.88, r.y + r.h * 0.82, r.w * 0.92, r.h * 0.62, glow2.with_alpha(0.24));
-        // Top specular glass highlight fading into translucent obsidian
+        // Crystal-clear deep obsidian glass (vivid, rich, transparent — zero muddy grey!)
+        self.fill_rounded(r, rad, Color::rgba(8, 9, 12, 0.72));
+        self.draw_radial_glow(r, rad, r.x + r.w * 0.14, r.y + r.h * 0.16, r.w * 0.85, r.h * 0.55, glow1.with_alpha(0.24));
+        self.draw_radial_glow(r, rad, r.x + r.w * 0.88, r.y + r.h * 0.84, r.w * 0.85, r.h * 0.58, glow2.with_alpha(0.18));
+        // Tight top optical glass edge highlight
         self.draw_linear_sheen(
             r,
             rad,
             r.y,
-            r.y + r.h * 0.22,
-            Color::rgba(255, 255, 255, 0.12),
+            r.y + r.h * 0.12,
+            Color::rgba(255, 255, 255, 0.08),
             Color::rgba(255, 255, 255, 0.0),
         );
-        // Subtle inner bottom rim bounce
-        self.draw_linear_sheen(
-            r,
-            rad,
-            r.y + r.h * 0.84,
-            r.y + r.h,
-            Color::rgba(255, 255, 255, 0.0),
-            glow1.with_alpha(0.10),
-        );
-        // Crisp Fresnel glass border
+        // Razor-sharp Fresnel glass border
         self.stroke_rounded(
             Rect::new(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0),
             rad - 0.5,
             Color::rgba(255, 255, 255, 0.22),
             1.0,
-        );
-        self.stroke_rounded(
-            Rect::new(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0),
-            rad - 1.5,
-            Color::rgba(255, 255, 255, 0.07),
-            0.75,
         );
     }
 

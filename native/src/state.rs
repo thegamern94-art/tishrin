@@ -1,11 +1,12 @@
 use crate::config::{load_config, save_config, AppConfig};
 use crate::db::Database;
 use crate::models::{
-    AiUsageSnapshot, AudioOutputDevice, InstalledApp, KeyboardLayoutInfo, MediaState,
-    NotificationItem, TelemetrySnapshot, ThemePalette, WallpaperEntry, WeatherData, WindowInfo,
+    AiUsageSnapshot, AudioOutputDevice, BluetoothDevice, InstalledApp, KeyboardLayoutInfo,
+    MediaState, NotificationItem, TelemetrySnapshot, ThemePalette, WallpaperEntry, WeatherData,
+    WindowInfo,
 };
 use crate::{
-    media, notify, system, theme, weather, widgets,
+    bluetooth, media, notify, system, theme, weather, widgets,
     win32::{icons, taskbar, windows},
 };
 use std::collections::HashMap;
@@ -27,6 +28,7 @@ pub const MASCOT_BLINK: &[u8] = include_bytes!("../../src/assets/mascot/blink.pn
 pub const MASCOT_WINK: &[u8] = include_bytes!("../../src/assets/mascot/wink.png");
 pub const MASCOT_SLEEPY: &[u8] = include_bytes!("../../src/assets/mascot/sleepy.png");
 pub const MASCOT_IDLE_LIGHT: &[u8] = include_bytes!("../../src/assets/mascot/idle-light.png");
+pub const EARBUDS_SOUNDCORE: &[u8] = include_bytes!("../../src/assets/bluetooth/soundcore-r60i.png");
 
 #[derive(Clone, Debug)]
 pub struct ActiveTimer {
@@ -78,6 +80,8 @@ pub struct SharedData {
     pub status_note: String,
     pub backdrop_key: String,
     pub backdrop_bytes: Option<Vec<u8>>,
+    pub pending_bt_popup: Option<BluetoothDevice>,
+    pub bt_devices: Vec<BluetoothDevice>,
     pub bar_hwnd: isize,
     pub panel_hwnd: isize,
     pub switcher_hwnd: isize,
@@ -124,6 +128,8 @@ impl AppState {
                 status_note: String::new(),
                 backdrop_key: String::new(),
                 backdrop_bytes: None,
+                pending_bt_popup: None,
+                bt_devices: Vec::new(),
                 bar_hwnd: 0,
                 panel_hwnd: 0,
                 switcher_hwnd: 0,
@@ -391,6 +397,38 @@ impl AppState {
                 }
             });
         }
+
+        // Bluetooth audio headset watcher (4s — pops up AirPods/Soundcore-style card on connect + once at startup if connected)
+        {
+            let st = self.clone();
+            self.rt.spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(4));
+                let mut prev_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+                loop {
+                    tick.tick().await;
+                    let devs = tokio::task::spawn_blocking(bluetooth::devices::list_bluetooth_devices)
+                        .await
+                        .unwrap_or_default();
+                    let mut newly_connected: Option<BluetoothDevice> = None;
+                    let cur_ids: std::collections::HashSet<String> =
+                        devs.iter().map(|d| d.id.clone()).collect();
+                    for d in &devs {
+                        if d.category == "audio" && !prev_ids.contains(&d.id) {
+                            newly_connected = Some(d.clone());
+                            break;
+                        }
+                    }
+                    prev_ids = cur_ids;
+                    {
+                        let mut data = st.data.lock().unwrap();
+                        data.bt_devices = devs;
+                        if let Some(dev) = newly_connected {
+                            data.pending_bt_popup = Some(dev);
+                        }
+                    }
+                }
+            });
+        }
     }
 
     pub fn refresh_ai_usage(self: &Arc<Self>) {
@@ -592,16 +630,17 @@ pub fn build_frosted_backdrop(path: &str) -> Option<Vec<u8>> {
     let small = img.resize_to_fill(480, 270, image::imageops::FilterType::Triangle);
     let blurred = image::imageops::blur(&small, 11.5);
     let mut rgb = image::DynamicImage::ImageRgba8(blurred).to_rgb8();
-    // Slight saturation boost so frosted liquid glass matches vibrant wallpaper hues
+    // Slight saturation boost + deeper blacks so frosted liquid glass stays crystal clear (never milky grey!)
     for px in rgb.pixels_mut() {
         let r = px[0] as f32;
         let g = px[1] as f32;
         let b = px[2] as f32;
         let lum = 0.299 * r + 0.587 * g + 0.114 * b;
-        let sat = 1.32;
-        px[0] = (lum + (r - lum) * sat).clamp(0.0, 255.0) as u8;
-        px[1] = (lum + (g - lum) * sat).clamp(0.0, 255.0) as u8;
-        px[2] = (lum + (b - lum) * sat).clamp(0.0, 255.0) as u8;
+        let sat = 1.45;
+        let dim = 0.72;
+        px[0] = ((lum + (r - lum) * sat) * dim).clamp(0.0, 255.0) as u8;
+        px[1] = ((lum + (g - lum) * sat) * dim).clamp(0.0, 255.0) as u8;
+        px[2] = ((lum + (b - lum) * sat) * dim).clamp(0.0, 255.0) as u8;
     }
     let mut out = std::io::Cursor::new(Vec::new());
     rgb.write_to(&mut out, image::ImageFormat::Jpeg).ok()?;

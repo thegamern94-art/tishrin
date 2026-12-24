@@ -7,11 +7,30 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-/// Reads paired/connected Bluetooth devices via Windows PnP (with graceful empty fallback).
+/// Reads connected Bluetooth devices (with real PnP connected flag + Hands-Free AG battery %) via Windows PnP.
 pub fn list_bluetooth_devices() -> Vec<BluetoothDevice> {
     #[cfg(windows)]
     {
-        let script = r#"Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue | Select-Object -First 8 InstanceId, FriendlyName | ConvertTo-Json -Compress"#;
+        let script = r#"
+$bt = @(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue)
+$hfp = @(Get-PnpDevice -Class System -Status OK -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'Hands-Free AG|Hands-Free' })
+$res = @()
+foreach ($d in $bt) {
+  $n = $d.FriendlyName
+  if (-not $n) { continue }
+  $conn = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{83DA6326-97A6-4088-9453-A1923F573B29} 15' -ErrorAction SilentlyContinue).Data
+  if ($conn -ne $true) { continue }
+  $bat = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue).Data
+  if ($null -eq $bat) {
+    $m = $hfp | Where-Object { $_.FriendlyName -like "*$n*" } | Select-Object -First 1
+    if ($m) {
+      $bat = (Get-PnpDeviceProperty -InstanceId $m.InstanceId -KeyName '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2' -ErrorAction SilentlyContinue).Data
+    }
+  }
+  $res += [PSCustomObject]@{ id = $d.InstanceId; name = $n; battery = $bat }
+}
+if ($res.Count -gt 0) { $res | ConvertTo-Json -Compress }
+"#;
         let Ok(out) = Command::new("powershell")
             .args(["-NoProfile", "-Command", script])
             .creation_flags(CREATE_NO_WINDOW)
@@ -30,10 +49,11 @@ pub fn list_bluetooth_devices() -> Vec<BluetoothDevice> {
         } else {
             vec![v]
         };
+        let mut seen = std::collections::HashSet::new();
         let mut out_devices = Vec::new();
         for item in items {
-            let name = item["FriendlyName"].as_str().unwrap_or("").trim().to_string();
-            let id = item["InstanceId"].as_str().unwrap_or("").to_string();
+            let name = item["name"].as_str().unwrap_or("").trim().to_string();
+            let id = item["id"].as_str().unwrap_or("").to_string();
             let low = name.to_lowercase();
             if name.is_empty()
                 || low.contains("enumerator")
@@ -43,10 +63,19 @@ pub fn list_bluetooth_devices() -> Vec<BluetoothDevice> {
                 || low.contains("avrcp")
                 || low.contains("generic")
                 || low.contains("protocol")
+                || !seen.insert(low.clone())
             {
                 continue;
             }
-            let is_audio = low.contains("airpods")
+            let battery_single = item["battery"]
+                .as_u64()
+                .and_then(|b| if b <= 100 { Some(b as u8) } else { None });
+            let is_audio = low.contains("soundcore")
+                || low.contains("r60i")
+                || low.contains("liberty")
+                || low.contains("anker")
+                || low.contains("airpods")
+                || low.contains("earbud")
                 || low.contains("buds")
                 || low.contains("headphone")
                 || low.contains("headset")
@@ -54,6 +83,9 @@ pub fn list_bluetooth_devices() -> Vec<BluetoothDevice> {
                 || low.contains("wf-")
                 || low.contains("bose")
                 || low.contains("beats")
+                || low.contains("sony")
+                || low.contains("jbl")
+                || low.contains("sennheiser")
                 || low.contains("audio")
                 || low.contains("speaker");
             out_devices.push(BluetoothDevice {
@@ -64,7 +96,7 @@ pub fn list_bluetooth_devices() -> Vec<BluetoothDevice> {
                 battery_left: None,
                 battery_right: None,
                 battery_case: None,
-                battery_single: None,
+                battery_single,
             });
         }
         out_devices

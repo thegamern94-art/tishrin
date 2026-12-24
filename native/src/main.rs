@@ -65,6 +65,7 @@ pub mod win32 {
 }
 
 mod bar;
+mod bt_popup;
 mod gfx;
 mod hotkeys;
 mod panel;
@@ -72,6 +73,7 @@ mod state;
 mod switcher;
 
 use bar::{handle_direct_bar_action, id_to_panel, BarView, BAR_HEIGHT};
+use bt_popup::{BtPopupView, BT_POPUP_H, BT_POPUP_W};
 use gfx::GfxContext;
 use panel::PanelView;
 use state::{
@@ -110,9 +112,11 @@ struct UiHost {
     bar: BarView,
     panel: PanelView,
     switcher: SwitcherView,
+    bt_popup: BtPopupView,
     bar_hwnd: HWND,
     panel_hwnd: HWND,
     switcher_hwnd: HWND,
+    bt_hwnd: HWND,
     screen_w: i32,
     screen_h: i32,
     last_frame: std::time::Instant,
@@ -170,6 +174,7 @@ fn main() {
     let bar_view = BarView::new(&gfx, sw).expect("bar surface");
     let panel_view = PanelView::new(&gfx).expect("panel surface");
     let switcher_view = SwitcherView::new(&gfx).expect("switcher surface");
+    let bt_view = BtPopupView::new(&gfx).expect("bt popup surface");
 
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap();
@@ -178,6 +183,7 @@ fn main() {
         let bar_cls = w!("TishrinNativeBar");
         let panel_cls = w!("TishrinNativePanel");
         let sw_cls = w!("TishrinNativeSwitcher");
+        let bt_cls = w!("TishrinNativeBtPopup");
 
         let _ = RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(bar_wndproc),
@@ -198,6 +204,13 @@ fn main() {
             hInstance: hinst.into(),
             hCursor: cursor,
             lpszClassName: sw_cls,
+            ..Default::default()
+        });
+        let _ = RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(bt_wndproc),
+            hInstance: hinst.into(),
+            hCursor: cursor,
+            lpszClassName: bt_cls,
             ..Default::default()
         });
 
@@ -249,6 +262,22 @@ fn main() {
         )
         .expect("switcher hwnd");
 
+        let bt_hwnd = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            bt_cls,
+            w!("Tishrin Bluetooth"),
+            WS_POPUP,
+            (sw - BT_POPUP_W) / 2,
+            BAR_HEIGHT + 12,
+            BT_POPUP_W,
+            BT_POPUP_H,
+            None,
+            None,
+            hinst,
+            None,
+        )
+        .expect("bt popup hwnd");
+
         {
             let mut d = state.data.lock().unwrap();
             d.bar_hwnd = bar_hwnd.0 as isize;
@@ -282,9 +311,11 @@ fn main() {
                 bar: bar_view,
                 panel: panel_view,
                 switcher: switcher_view,
+                bt_popup: bt_view,
                 bar_hwnd,
                 panel_hwnd,
                 switcher_hwnd,
+                bt_hwnd,
                 screen_w: sw,
                 screen_h: sh,
                 last_frame: std::time::Instant::now(),
@@ -432,6 +463,7 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             let mut need_bar = false;
             let mut need_panel_redraw = false;
             let mut fs_change: Option<(HWND, bool)> = None;
+            let mut bt_vis_change: Option<(HWND, bool)> = None;
             let mut close_for_fs = false;
             HOST.with(|cell| {
                 let Ok(mut guard) = cell.try_borrow_mut() else { return };
@@ -487,6 +519,26 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     // Smooth zero-redraw entrance fade + slide for open panel
                     let _ = h.panel.step_anim(h.panel_hwnd, dt);
 
+                    // AirPods / Soundcore R60i NC floating connection popup card
+                    let pending_bt = h.state.data.lock().unwrap().pending_bt_popup.take();
+                    if let Some(dev) = pending_bt {
+                        h.bt_popup.show(dev);
+                        bt_vis_change = Some((h.bt_hwnd, true));
+                    }
+                    if h.bt_popup.visible {
+                        let still_vis = h.bt_popup.step_and_render(
+                            h.bt_hwnd,
+                            &mut h.gfx,
+                            &h.state,
+                            h.screen_w,
+                            h.screen_h,
+                            dt,
+                        );
+                        if !still_vis {
+                            bt_vis_change = Some((h.bt_hwnd, false));
+                        }
+                    }
+
                     // Refresh open live panels gently (1s) instead of every frame
                     if h.panel.kind != PanelKind::None {
                         h.panel_refresh_accum += dt;
@@ -512,6 +564,9 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             }
             if let Some((hwnd, hide)) = fs_change {
                 let _ = ShowWindow(hwnd, if hide { SW_HIDE } else { SW_SHOWNA });
+            }
+            if let Some((hwnd, show)) = bt_vis_change {
+                let _ = ShowWindow(hwnd, if show { SW_SHOWNA } else { SW_HIDE });
             }
             if need_bar {
                 render_bar();
@@ -692,6 +747,21 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                 }
             });
             render_panel();
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe extern "system" fn bt_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_LBUTTONDOWN => {
+            HOST.with(|cell| {
+                let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                if let Some(h) = guard.as_mut() {
+                    h.bt_popup.dismiss();
+                }
+            });
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
