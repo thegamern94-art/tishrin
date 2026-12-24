@@ -1083,6 +1083,30 @@ pub fn run() {
                 cfg_snap.intercept_win_key,
                 cfg_snap.intercept_alt_tab,
             );
+            // Auto-hide the bar while a fullscreen app owns the foreground.
+            let app_fs = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut hidden = false;
+                let mut tick = tokio::time::interval(Duration::from_millis(600));
+                loop {
+                    tick.tick().await;
+                    let fullscreen = tauri::async_runtime::spawn_blocking(
+                        win32::windows::foreground_is_fullscreen,
+                    )
+                    .await
+                    .unwrap_or(false);
+                    if fullscreen != hidden {
+                        hidden = fullscreen;
+                        if let Some(bar) = app_fs.get_webview_window("bar") {
+                            if fullscreen {
+                                let _ = bar.hide();
+                            } else {
+                                let _ = bar.show();
+                            }
+                        }
+                    }
+                }
+            });
             spawn_background_loops(handle, db.clone(), telemetry.clone());
             Ok(())
         })

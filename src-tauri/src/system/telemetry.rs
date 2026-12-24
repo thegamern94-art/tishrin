@@ -2,7 +2,9 @@ use crate::models::{ProcessMetric, TelemetrySnapshot, TempReading};
 use std::collections::VecDeque;
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
-use sysinfo::{Disks, Networks, System};
+use sysinfo::{
+    CpuRefreshKind, Disks, MemoryRefreshKind, Networks, ProcessRefreshKind, RefreshKind, System,
+};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -127,8 +129,14 @@ pub struct TelemetryService {
 
 impl TelemetryService {
     pub fn new() -> Self {
-        let mut sys = System::new_all();
-        sys.refresh_all();
+        let mut sys = System::new_with_specifics(
+            RefreshKind::nothing()
+                .with_cpu(CpuRefreshKind::everything())
+                .with_memory(MemoryRefreshKind::everything())
+                .with_processes(ProcessRefreshKind::nothing().with_cpu().with_memory()),
+        );
+        sys.refresh_cpu_usage();
+        sys.refresh_memory();
         let networks = Networks::new_with_refreshed_list();
         let disks = Disks::new_with_refreshed_list();
         // Warm static hardware cache in background once
@@ -167,7 +175,11 @@ impl TelemetryService {
             let mut sys = self.sys.lock().unwrap();
             sys.refresh_cpu_usage();
             sys.refresh_memory();
-            sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+            sys.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::All,
+                true,
+                ProcessRefreshKind::nothing().with_cpu().with_memory(),
+            );
             let cpu = sys.global_cpu_usage().clamp(0.0, 100.0);
             let per_core: Vec<f32> = sys
                 .cpus()

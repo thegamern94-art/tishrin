@@ -9,19 +9,21 @@ use windows::Win32::{
         Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
         Gdi::{
             BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
-            GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-            DIB_RGB_COLORS, SRCCOPY,
+            GetDIBits, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject, BITMAPINFO,
+            BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+            SRCCOPY,
         },
     },
     System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
     },
     UI::WindowsAndMessaging::{
-        EnumWindows, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
-        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
-        SetForegroundWindow, ShowWindow, GWL_EXSTYLE, PW_RENDERFULLCONTENT, SW_RESTORE,
-        WM_CLOSE, WS_EX_TOOLWINDOW,
+        EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+        IsWindowVisible, IsZoomed, PostMessageW, SetForegroundWindow, ShowWindow, GWL_EXSTYLE,
+        GWL_STYLE, PW_RENDERFULLCONTENT, SW_MINIMIZE, SW_RESTORE, WM_CLOSE, WS_CAPTION,
+        WS_EX_TOOLWINDOW,
     },
 };
 
@@ -281,6 +283,89 @@ pub fn close_window(hwnd_raw: u64) -> Result<(), String> {
     {
         let _ = hwnd_raw;
         Ok(())
+    }
+}
+
+pub fn minimize_window(hwnd_raw: u64) -> Result<(), String> {
+    #[cfg(windows)]
+    unsafe {
+        let hwnd = HWND(hwnd_raw as *mut _);
+        if !IsWindow(hwnd).as_bool() {
+            return Err("Invalid window handle".into());
+        }
+        let _ = ShowWindow(hwnd, SW_MINIMIZE);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd_raw;
+        Ok(())
+    }
+}
+
+/// True when the foreground window is a real fullscreen app: it covers its whole
+/// monitor, belongs to another process, is not a shell/desktop window, is not
+/// merely maximized, and has no visible caption/frame.
+pub fn foreground_is_fullscreen() -> bool {
+    #[cfg(windows)]
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() {
+            return false;
+        }
+        if !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+            return false;
+        }
+        let mut pid = 0u32;
+        let _ = GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return false;
+        }
+        let mut class_buf = [0u16; 64];
+        let n = GetClassNameW(fg, &mut class_buf);
+        let class = String::from_utf16_lossy(&class_buf[..n.max(0) as usize]).to_lowercase();
+        if matches!(
+            class.as_str(),
+            "shell_traywnd"
+                | "shell_secondarytraywnd"
+                | "progman"
+                | "workerw"
+                | "notifyiconoverflowwindow"
+                | "toplevelwindowforoverflowxamlisland"
+        ) {
+            return false;
+        }
+        let mut wr = RECT::default();
+        if GetWindowRect(fg, &mut wr).is_err() {
+            return false;
+        }
+        let mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return false;
+        }
+        let mr = mi.rcMonitor;
+        let covers_monitor = wr.left <= mr.left + 2
+            && wr.top <= mr.top + 2
+            && wr.right >= mr.right - 2
+            && wr.bottom >= mr.bottom - 2;
+        if !covers_monitor {
+            return false;
+        }
+        // A maximized normal window can also cover the monitor on some setups;
+        // a true fullscreen app is not "zoomed" and has no caption/frame.
+        if IsZoomed(fg).as_bool() {
+            return false;
+        }
+        let style = GetWindowLongW(fg, GWL_STYLE) as u32;
+        (style & WS_CAPTION.0) == 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 

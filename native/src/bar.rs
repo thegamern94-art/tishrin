@@ -1,0 +1,792 @@
+use crate::models::{InstalledApp, WindowInfo};
+use crate::{system, win32};
+use crate::gfx::{Align, Color, GfxContext, HitRegion, LayeredSurface, Painter, Rect};
+use crate::state::{
+    format_countdown, AppState, PanelKind, MASCOT_BLINK, MASCOT_IDLE, MASCOT_SLEEPY, MASCOT_WINK,
+};
+use chrono::Timelike;
+use std::sync::Arc;
+use windows::Win32::Foundation::HWND;
+
+pub const BAR_HEIGHT: i32 = 50;
+
+pub struct BarView {
+    pub surface: LayeredSurface,
+    pub hits: Vec<HitRegion>,
+    pub hover_id: Option<String>,
+    pub anim_t: f32,
+}
+
+#[derive(Clone)]
+struct DockEntry {
+    name: String,
+    path: String,
+    icon_url: Option<String>,
+    hwnd: Option<u64>,
+    running: bool,
+}
+
+impl BarView {
+    pub fn new(gfx: &GfxContext, width: i32) -> Result<Self, String> {
+        Ok(Self {
+            surface: LayeredSurface::new(gfx, width, BAR_HEIGHT)?,
+            hits: Vec::new(),
+            hover_id: None,
+            anim_t: 0.0,
+        })
+    }
+
+    pub fn render(
+        &mut self,
+        hwnd: HWND,
+        gfx: &mut GfxContext,
+        state: &Arc<AppState>,
+        x: i32,
+        y: i32,
+        w: i32,
+    ) {
+        let _ = self.surface.resize(w, BAR_HEIGHT);
+        self.hits.clear();
+
+        let (
+            cfg,
+            pal,
+            tel,
+            media,
+            ai,
+            toast,
+            timer,
+            kbds,
+            pins,
+            wins,
+            weather,
+        ) = {
+            let d = state.data.lock().unwrap();
+            (
+                d.config.clone(),
+                d.theme.clone(),
+                d.telemetry.clone(),
+                d.media.clone(),
+                d.ai_usage.clone(),
+                d.toast.clone(),
+                d.timer.clone(),
+                d.kbd_layouts.clone(),
+                d.pinned_apps.clone(),
+                d.live_windows.clone(),
+                d.weather.clone(),
+            )
+        };
+
+        let base = Color::from_hex(&pal.base, 0.94);
+        let accent = Color::from_hex(&pal.accent, 1.0);
+        let accent2 = Color::from_hex(&pal.accent2, 1.0);
+        let now = chrono::Local::now();
+        let pill_h = 36.0;
+        let pill_y = (BAR_HEIGHT as f32 - pill_h) / 2.0;
+        let gap = 6.0;
+
+        // Fetch any missing dock icons lazily (cached in state)
+        let dock = build_dock(state, &pins, &wins);
+
+        self.surface.begin();
+        let rt = self.surface.rt.clone();
+        {
+            let mut p = Painter {
+                rt: &rt,
+                gfx,
+            };
+
+            // ==================== LEFT PILLS ====================
+            let mut lx = 12.0;
+            for raw_id in &cfg.left_widgets {
+                let id = normalize_id(raw_id);
+                if id == "status" {
+                    continue;
+                }
+                let pw = match id {
+                    "memory" => {
+                        let pct = tel.as_ref().map(|t| t.memory_percent.round() as u32).unwrap_or(0);
+                        let gb = tel.as_ref().map(|t| t.memory_used_gb).unwrap_or(0.0);
+                        let txt = format!("{pct}%  {gb:.1} GB");
+                        let tw = p.gfx.measure_text(&txt, 11.5, 500);
+                        let total = (28.0 + tw + 38.0).max(110.0);
+                        let r = Rect::new(lx, pill_y, total, pill_h);
+                        let hov = self.hover_id.as_deref() == Some("w:memory");
+                        p.glass_pill(r, base, accent, accent2, hov);
+                        p.icon_ram(lx + 17.0, pill_y + pill_h / 2.0, 14.0, Color::INK2);
+                        p.draw_text(&txt, Rect::new(lx + 29.0, pill_y, tw + 4.0, pill_h), 11.5, 500, Color::WHITE, Align::Left, false);
+                        let bx = lx + 29.0 + tw + 8.0;
+                        p.fill_rounded(Rect::new(bx, pill_y + 16.0, 24.0, 4.0), 2.0, Color::rgba(255, 255, 255, 0.16));
+                        let fill_w = (24.0 * (pct.min(100) as f32 / 100.0)).max(2.0);
+                        p.fill_rounded(Rect::new(bx, pill_y + 16.0, fill_w, 4.0), 2.0, accent);
+                        self.hits.push(HitRegion { rect: r, id: "w:memory".into(), tooltip: Some("Memory".into()) });
+                        total
+                    }
+                    "cpu" => {
+                        let pct = tel.as_ref().map(|t| t.cpu_percent.round() as u32).unwrap_or(0);
+                        let txt = format!("{pct}%");
+                        let tw = p.gfx.measure_text(&txt, 11.5, 600);
+                        let total = 28.0 + tw + 42.0;
+                        let r = Rect::new(lx, pill_y, total, pill_h);
+                        let hov = self.hover_id.as_deref() == Some("w:cpu");
+                        p.glass_pill(r, base, accent, accent2, hov);
+                        p.icon_cpu(lx + 17.0, pill_y + pill_h / 2.0, 14.0, Color::INK2);
+                        p.draw_text(&txt, Rect::new(lx + 28.0, pill_y, tw + 4.0, pill_h), 11.5, 600, Color::WHITE, Align::Left, false);
+                        let sx = lx + 28.0 + tw + 6.0;
+                        if let Some(ref t) = tel {
+                            p.area_chart(
+                                Rect::new(sx, pill_y + 9.0, 28.0, 18.0),
+                                &t.cpu_history,
+                                100.0,
+                                accent,
+                                accent.with_alpha(0.18),
+                                1.4,
+                            );
+                        }
+                        self.hits.push(HitRegion { rect: r, id: "w:cpu".into(), tooltip: Some("Processor".into()) });
+                        total
+                    }
+                    "gpu" => {
+                        let gpct = tel.as_ref().and_then(|t| t.gpu_percent).map(|v| v.round() as u32);
+                        let txt = gpct.map(|v| format!("{v}%")).unwrap_or_else(|| "—".into());
+                        let tw = p.gfx.measure_text(&txt, 11.5, 600);
+                        let total = 28.0 + tw + 34.0;
+                        let r = Rect::new(lx, pill_y, total, pill_h);
+                        let hov = self.hover_id.as_deref() == Some("w:gpu");
+                        p.glass_pill(r, base, accent, accent2, hov);
+                        p.stroke_circle(lx + 17.0, pill_y + pill_h / 2.0, 5.5, Color::INK2, 1.4);
+                        p.fill_circle(lx + 17.0, pill_y + pill_h / 2.0, 2.0, Color::CYAN);
+                        p.draw_text(&txt, Rect::new(lx + 28.0, pill_y, tw + 4.0, pill_h), 11.5, 600, Color::WHITE, Align::Left, false);
+                        let bx = lx + 28.0 + tw + 6.0;
+                        p.fill_rounded(Rect::new(bx, pill_y + 16.0, 20.0, 4.0), 2.0, Color::rgba(255, 255, 255, 0.16));
+                        if let Some(v) = gpct {
+                            p.fill_rounded(Rect::new(bx, pill_y + 16.0, (20.0 * (v.min(100) as f32 / 100.0)).max(2.0), 4.0), 2.0, Color::CYAN);
+                        }
+                        self.hits.push(HitRegion { rect: r, id: "w:gpu".into(), tooltip: Some("Graphics".into()) });
+                        total
+                    }
+                    "net" => {
+                        let rx = tel.as_ref().map(|t| t.net_rx_kbps).unwrap_or(0.0);
+                        let txt = if rx >= 1024.0 {
+                            format!("{:.1} MB/s", rx / 1024.0)
+                        } else {
+                            format!("{:.0} KB/s", rx)
+                        };
+                        let tw = p.gfx.measure_text(&txt, 11.5, 500);
+                        let total = 30.0 + tw + 12.0;
+                        let r = Rect::new(lx, pill_y, total, pill_h);
+                        let hov = self.hover_id.as_deref() == Some("w:net");
+                        p.glass_pill(r, base, accent, accent2, hov);
+                        p.icon_net(lx + 17.0, pill_y + pill_h / 2.0, 14.0, Color::INK2);
+                        p.draw_text(&txt, Rect::new(lx + 29.0, pill_y, tw + 4.0, pill_h), 11.5, 500, Color::WHITE, Align::Left, false);
+                        self.hits.push(HitRegion { rect: r, id: "w:net".into(), tooltip: Some("Network".into()) });
+                        total
+                    }
+                    "disk" => {
+                        let pct = tel.as_ref().map(|t| t.disk_percent.round() as u32).unwrap_or(0);
+                        let txt = format!("{pct}%");
+                        let tw = p.gfx.measure_text(&txt, 11.5, 600);
+                        let total = 30.0 + tw + 12.0;
+                        let r = Rect::new(lx, pill_y, total, pill_h);
+                        let hov = self.hover_id.as_deref() == Some("w:disk");
+                        p.glass_pill(r, base, accent, accent2, hov);
+                        p.icon_disk(lx + 17.0, pill_y + pill_h / 2.0, 14.0, Color::INK2);
+                        p.draw_text(&txt, Rect::new(lx + 29.0, pill_y, tw + 4.0, pill_h), 11.5, 600, Color::WHITE, Align::Left, false);
+                        self.hits.push(HitRegion { rect: r, id: "w:disk".into(), tooltip: Some("Storage".into()) });
+                        total
+                    }
+                    "battery" => {
+                        let Some(bp) = tel.as_ref().and_then(|t| t.battery_percent) else {
+                            continue;
+                        };
+                        let txt = format!("{bp}%");
+                        let tw = p.gfx.measure_text(&txt, 11.5, 600);
+                        let total = 14.0 + tw + 14.0;
+                        let r = Rect::new(lx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:quick"));
+                        p.draw_text(&txt, r, 11.5, 600, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:quick".into(), tooltip: Some("Battery".into()) });
+                        total
+                    }
+                    "temp" => {
+                        let hottest = tel.as_ref().and_then(|t| t.temps.iter().map(|x| x.celsius).reduce(f32::max));
+                        let txt = hottest
+                            .map(|c| {
+                                if cfg.temperature_unit == "F" {
+                                    format!("{}°", (c * 1.8 + 32.0).round() as i32)
+                                } else {
+                                    format!("{}°", c.round() as i32)
+                                }
+                            })
+                            .unwrap_or_else(|| "—".into());
+                        let tw = p.gfx.measure_text(&txt, 11.5, 600);
+                        let total = 16.0 + tw + 14.0;
+                        let r = Rect::new(lx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("w:temp"));
+                        p.draw_text(&txt, r, 11.5, 600, Color::GOLD, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "w:temp".into(), tooltip: Some("Temperature".into()) });
+                        total
+                    }
+                    "weather" => {
+                        let txt = weather
+                            .as_ref()
+                            .map(|w| {
+                                if cfg.temperature_unit == "F" {
+                                    format!("{}°", w.temp_f)
+                                } else {
+                                    format!("{}°", w.temp_c)
+                                }
+                            })
+                            .unwrap_or_else(|| "--°".into());
+                        let tw = p.gfx.measure_text(&txt, 11.5, 500);
+                        let total = 16.0 + tw + 14.0;
+                        let r = Rect::new(lx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));
+                        p.draw_text(&txt, r, 11.5, 500, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:home".into(), tooltip: Some("Weather".into()) });
+                        total
+                    }
+                    other => {
+                        let label = other.replace('-', " ");
+                        let tw = p.gfx.measure_text(&label, 11.5, 500);
+                        let total = tw + 22.0;
+                        let r = Rect::new(lx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, false);
+                        p.draw_text(&label, r, 11.5, 500, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: format!("w:{other}"), tooltip: None });
+                        total
+                    }
+                };
+                lx += pw + gap;
+            }
+
+            // ==================== RIGHT PILLS (right-to-left) ====================
+            let mut rx = w as f32 - 12.0;
+
+            // Quick Controls button (far right)
+            rx -= pill_h;
+            let qc_rect = Rect::new(rx, pill_y, pill_h, pill_h);
+            p.glass_pill(qc_rect, base, accent, accent2, self.hover_id.as_deref() == Some("p:quick"));
+            p.icon_sliders(qc_rect.x + pill_h / 2.0, pill_y + pill_h / 2.0, 14.0, Color::INK2);
+            self.hits.push(HitRegion { rect: qc_rect, id: "p:quick".into(), tooltip: Some("Quick Controls".into()) });
+            rx -= gap;
+
+            // Pinned right widgets (drawn right-to-left so config order matches visual left-to-right!)
+            for raw_id in cfg.right_widgets.iter().rev() {
+                let id = normalize_id(raw_id);
+                let pw = match id {
+                    "keyboard" => {
+                        let active = kbds.iter().find(|k| k.is_active).or_else(|| kbds.first());
+                        let code = active.map(|k| k.code.as_str()).unwrap_or("ENG");
+                        let total = 44.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("a:kbd"));
+                        p.draw_text(code, r, 11.5, 600, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "a:kbd".into(), tooltip: Some("Switch keyboard language".into()) });
+                        total
+                    }
+                    "osk" => {
+                        let total = pill_h;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("a:osk"));
+                        p.icon_keyboard(r.x + total / 2.0, pill_y + pill_h / 2.0, 15.0, Color::INK2);
+                        self.hits.push(HitRegion { rect: r, id: "a:osk".into(), tooltip: Some("Touch Keyboard".into()) });
+                        total
+                    }
+                    "desktop" => {
+                        let total = pill_h;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("a:desktop"));
+                        p.icon_desktop(r.x + total / 2.0, pill_y + pill_h / 2.0, 14.0, Color::INK2);
+                        self.hits.push(HitRegion { rect: r, id: "a:desktop".into(), tooltip: Some("Show desktop".into()) });
+                        total
+                    }
+                    "night" => {
+                        let total = pill_h;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("a:night"));
+                        p.draw_text("☾", r, 14.0, 600, Color::INK2, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "a:night".into(), tooltip: Some("Toggle Night light".into()) });
+                        total
+                    }
+                    "awake" => {
+                        let total = pill_h;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("a:awake"));
+                        p.draw_text("☕", r, 13.0, 600, Color::INK2, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "a:awake".into(), tooltip: Some("Keep awake".into()) });
+                        total
+                    }
+                    "dnd" => {
+                        let total = pill_h;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("a:dnd"));
+                        p.draw_text("🔕", r, 12.5, 600, Color::INK2, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "a:dnd".into(), tooltip: Some("Do not disturb".into()) });
+                        total
+                    }
+                    "snip" => {
+                        let total = pill_h;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("a:snip"));
+                        p.draw_text("✂", r, 13.0, 600, Color::INK2, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "a:snip".into(), tooltip: Some("Screenshot".into()) });
+                        total
+                    }
+                    "wallpaper" => {
+                        let total = pill_h;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:wallpaper"));
+                        if let Some(ref thumb) = pal.wallpaper_thumb {
+                            if let Some(bmp) = self.surface.get_or_load_data_url("wp:thumb", thumb) {
+                                p.draw_bitmap_rounded(&bmp, Rect::new(r.x + 4.0, r.y + 4.0, 28.0, 28.0), 14.0);
+                            }
+                        } else {
+                            p.fill_circle(r.x + 18.0, r.y + 18.0, 8.0, accent);
+                        }
+                        self.hits.push(HitRegion { rect: r, id: "p:wallpaper".into(), tooltip: Some("Wallpaper & Theme".into()) });
+                        total
+                    }
+                    "ai_usage" | "ai" => {
+                        let h_b = ai.as_ref().and_then(|a| a.buckets.iter().find(|b| b.label == "5h"));
+                        let w_b = ai.as_ref().and_then(|a| a.buckets.iter().find(|b| b.label == "Weekly"));
+                        let h_pct = h_b.map(|b| b.remaining_percent.round() as u32);
+                        let w_pct = w_b.map(|b| b.remaining_percent.round() as u32);
+                        let cd = format_countdown(h_b.and_then(|b| b.reset_time.as_deref()));
+                        let h_txt = h_pct.map(|v| format!("{v}%")).unwrap_or_else(|| "AI".into());
+                        let w_txt = w_pct.map(|v| format!("7d {v}%")).unwrap_or_default();
+                        let hw = p.gfx.measure_text(&h_txt, 11.5, 600);
+                        let cdw = if cd.is_empty() { 0.0 } else { p.gfx.measure_text(&cd, 11.0, 400) + 6.0 };
+                        let ring_w = if w_pct.is_some() || h_pct.is_some() { 24.0 } else { 0.0 };
+                        let ww = if w_txt.is_empty() { 0.0 } else { p.gfx.measure_text(&w_txt, 11.0, 400) + 6.0 };
+                        let total = 30.0 + hw + cdw + ring_w + ww + 10.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("w:ai_usage"));
+
+                        // Real app icon badge
+                        let icon_r = Rect::new(r.x + 8.0, pill_y + 9.0, 18.0, 18.0);
+                        p.fill_rounded(icon_r, 5.0, Color::rgba(255, 255, 255, 0.94));
+                        if let Some(ref exe) = ai.as_ref().and_then(|a| a.app_exe_path.clone()) {
+                            if let Some(url) = get_cached_icon(state, exe) {
+                                if let Some(bmp) = self.surface.get_or_load_data_url(&format!("ic:{exe}"), &url) {
+                                    p.draw_bitmap(&bmp, Rect::new(icon_r.x + 2.0, icon_r.y + 2.0, 14.0, 14.0));
+                                }
+                            }
+                        } else {
+                            p.fill_circle(icon_r.x + 9.0, icon_r.y + 9.0, 4.0, Color::BLUE);
+                        }
+
+                        let mut cx = icon_r.x + 24.0;
+                        p.draw_text(&h_txt, Rect::new(cx, pill_y, hw + 4.0, pill_h), 11.5, 600, Color::WHITE, Align::Left, false);
+                        cx += hw + 6.0;
+                        if !cd.is_empty() {
+                            p.draw_text(&cd, Rect::new(cx, pill_y, cdw, pill_h), 11.0, 400, Color::INK2, Align::Left, false);
+                            cx += cdw;
+                        }
+                        if w_pct.is_some() || h_pct.is_some() {
+                            let rc = cx + 8.0;
+                            p.arc_ring(rc, pill_y + pill_h / 2.0, 7.2, w_pct.unwrap_or(0) as f32, 2.2, Color::rgba(255, 255, 255, 0.14), Color::BLUE);
+                            p.arc_ring(rc, pill_y + pill_h / 2.0, 4.0, h_pct.unwrap_or(0) as f32, 2.0, Color::rgba(255, 255, 255, 0.10), Color::SKY);
+                            cx += ring_w;
+                        }
+                        if !w_txt.is_empty() {
+                            p.draw_text(&w_txt, Rect::new(cx, pill_y, ww, pill_h), 11.0, 400, Color::INK2, Align::Left, false);
+                        }
+                        self.hits.push(HitRegion { rect: r, id: "w:ai_usage".into(), tooltip: Some("AI Usage & Quota".into()) });
+                        total
+                    }
+                    "clocks" => {
+                        let tz_label = cfg
+                            .world_clocks
+                            .first()
+                            .and_then(|z| z.split('/').last())
+                            .unwrap_or("UTC")
+                            .replace('_', " ");
+                        let time_str = format_time_short(now, cfg.time_format_24h);
+                        let txt = format!("{tz_label}  {time_str}");
+                        let tw = p.gfx.measure_text(&txt, 11.5, 500);
+                        let total = tw + 24.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, false);
+                        p.draw_text(&txt, r, 11.5, 500, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:calendar".into(), tooltip: Some("World clocks".into()) });
+                        total
+                    }
+                    _ => {
+                        continue;
+                    }
+                };
+                let _ = pw;
+                rx -= gap;
+            }
+
+            // Dock pill (Windows 11 Start + real pinned & live running app icons)
+            let dock_count = dock.len().min(9);
+            let dock_w = 10.0 + 30.0 + 9.0 + (dock_count as f32 * 32.0) + 8.0;
+            rx -= dock_w;
+            let dock_r = Rect::new(rx, pill_y, dock_w, pill_h);
+            p.glass_pill(dock_r, base, accent, accent2, false);
+
+            // Start button
+            let start_r = Rect::new(dock_r.x + 8.0, pill_y + 4.0, 28.0, 28.0);
+            if self.hover_id.as_deref() == Some("p:search") {
+                p.fill_circle(start_r.x + 14.0, start_r.y + 14.0, 13.0, Color::CARD_HOVER);
+            }
+            p.icon_windows_logo(start_r.x + 14.0, start_r.y + 14.0, 16.0);
+            self.hits.push(HitRegion { rect: start_r, id: "p:search".into(), tooltip: Some("Start & Search (Win)".into()) });
+
+            // Separator
+            p.line(dock_r.x + 41.0, pill_y + 10.0, dock_r.x + 41.0, pill_y + 26.0, Color::rgba(255, 255, 255, 0.16), 1.0);
+
+            let mut ix = dock_r.x + 47.0;
+            for (idx, item) in dock.iter().take(dock_count).enumerate() {
+                let ir = Rect::new(ix, pill_y + 3.0, 30.0, 30.0);
+                let hid = format!("d:{idx}");
+                if self.hover_id.as_deref() == Some(hid.as_str()) {
+                    p.fill_circle(ir.x + 15.0, ir.y + 15.0, 14.0, Color::CARD_HOVER);
+                }
+                if let Some(ref url) = item.icon_url {
+                    if let Some(bmp) = self.surface.get_or_load_data_url(&format!("ic:{}", item.path), url) {
+                        p.draw_bitmap(&bmp, Rect::new(ir.x + 5.0, ir.y + 5.0, 20.0, 20.0));
+                    }
+                } else {
+                    p.fill_rounded(Rect::new(ir.x + 6.0, ir.y + 6.0, 18.0, 18.0), 5.0, accent.with_alpha(0.7));
+                    let ch = item.name.chars().next().unwrap_or('A').to_uppercase().to_string();
+                    p.draw_text(&ch, ir, 11.0, 600, Color::WHITE, Align::Center, false);
+                }
+                if item.running {
+                    p.fill_circle(ir.x + 15.0, pill_y + pill_h - 3.5, 2.0, accent);
+                }
+                let action_id = if let Some(h) = item.hwnd {
+                    format!("win:{h}")
+                } else {
+                    format!("run:{}", item.path)
+                };
+                self.hits.push(HitRegion {
+                    rect: ir,
+                    id: action_id,
+                    tooltip: Some(item.name.clone()),
+                });
+                ix += 32.0;
+            }
+
+            // ==================== CENTER DYNAMIC PILL ====================
+            let center_x = w as f32 / 2.0;
+            if let Some((ref note, _)) = toast {
+                let txt = if note.title.is_empty() {
+                    note.body.clone()
+                } else {
+                    format!("{} · {}", note.title, note.body)
+                };
+                let tw = p.gfx.measure_text(&txt, 11.5, 500).min(360.0);
+                let cw = (tw + 36.0).max(160.0);
+                let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
+                p.glass_pill(cr, base, accent, accent2, false);
+                p.fill_circle(cr.x + 16.0, pill_y + pill_h / 2.0, 4.0, accent);
+                p.draw_text(&txt, Rect::new(cr.x + 26.0, pill_y, cw - 36.0, pill_h), 11.5, 500, Color::WHITE, Align::Left, false);
+                self.hits.push(HitRegion { rect: cr, id: "p:alerts".into(), tooltip: None });
+            } else if let Some(ref tm) = timer {
+                let m = tm.remaining_secs / 60;
+                let s = tm.remaining_secs % 60;
+                let txt = format!("{}  {m:02}:{s:02}", tm.label);
+                let tw = p.gfx.measure_text(&txt, 12.0, 600);
+                let cw = tw + 80.0;
+                let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
+                p.glass_pill(cr, base, Color::AMBER, accent2, false);
+                p.draw_text(&txt, Rect::new(cr.x + 14.0, pill_y, tw + 6.0, pill_h), 12.0, 600, Color::AMBER, Align::Left, false);
+                let pr = Rect::new(cr.x + cr.w - 54.0, pill_y + 7.0, 22.0, 22.0);
+                p.fill_circle(pr.x + 11.0, pr.y + 11.0, 11.0, Color::rgba(255, 255, 255, 0.14));
+                if tm.running {
+                    p.icon_pause(pr.x + 11.0, pr.y + 11.0, 9.0, Color::WHITE);
+                } else {
+                    p.icon_play(pr.x + 11.0, pr.y + 11.0, 9.0, Color::WHITE);
+                }
+                self.hits.push(HitRegion { rect: pr, id: "t:toggle".into(), tooltip: Some("Pause/Resume".into()) });
+                let xr = Rect::new(cr.x + cr.w - 28.0, pill_y + 7.0, 22.0, 22.0);
+                p.fill_circle(xr.x + 11.0, xr.y + 11.0, 11.0, Color::rgba(244, 63, 94, 0.25));
+                p.icon_close(xr.x + 11.0, xr.y + 11.0, 8.5, Color::ROSE);
+                self.hits.push(HitRegion { rect: xr, id: "t:stop".into(), tooltip: Some("Stop".into()) });
+                self.hits.push(HitRegion { rect: cr, id: "p:home".into(), tooltip: None });
+            } else if let Some(ref m) = media.filter(|x| x.active && x.playing) {
+                let txt = m
+                    .lyric_line
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&m.title);
+                let tw = p.gfx.measure_text(txt, 11.5, 500).min(300.0);
+                let cw = (tw + 66.0).max(160.0);
+                let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
+                p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));
+                if let Some(ref cov) = m.cover_data_url {
+                    if let Some(bmp) = self.surface.get_or_load_data_url(&format!("cov:{}", m.title), cov) {
+                        p.draw_bitmap_rounded(&bmp, Rect::new(cr.x + 8.0, pill_y + 8.0, 20.0, 20.0), 5.0);
+                    }
+                }
+                p.draw_text(txt, Rect::new(cr.x + 35.0, pill_y, tw + 4.0, pill_h), 11.5, 500, Color::WHITE, Align::Left, false);
+                p.icon_eq(cr.x + cr.w - 22.0, pill_y + pill_h / 2.0, self.anim_t, accent);
+                self.hits.push(HitRegion { rect: cr, id: "p:home".into(), tooltip: Some(m.title.clone()) });
+            } else {
+                // Resting pill with living animated Tishrīn mascot + date + time
+                let date_str = now.format("%e %a").to_string().trim().to_string();
+                let time_str = format_time_short(now, cfg.time_format_24h);
+                let txt = format!("{date_str}  {time_str}");
+                let tw = p.gfx.measure_text(&txt, 12.0, 600);
+                let mw = if cfg.mascot_enabled { 28.0 } else { 0.0 };
+                let cw = 16.0 + mw + tw + 16.0;
+                let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
+                p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));
+                let mut cx = cr.x + 13.0;
+                if cfg.mascot_enabled {
+                    let hr = now.hour();
+                    let phase = (self.anim_t as u32) % 14;
+                    let (key, bytes) = if hr >= 23 || hr < 6 {
+                        ("m:sleepy", MASCOT_SLEEPY)
+                    } else if phase == 6 {
+                        ("m:blink", MASCOT_BLINK)
+                    } else if phase == 11 {
+                        ("m:wink", MASCOT_WINK)
+                    } else {
+                        ("m:idle", MASCOT_IDLE)
+                    };
+                    if let Some(bmp) = self.surface.get_or_load_bytes(key, bytes) {
+                        let bob = (self.anim_t * 2.1).sin() * 1.1;
+                        p.draw_bitmap(&bmp, Rect::new(cx, pill_y + 7.5 + bob, 22.0, 14.0));
+                    }
+                    cx += 28.0;
+                }
+                p.draw_text(&txt, Rect::new(cx, pill_y, tw + 6.0, pill_h), 12.0, 600, Color::WHITE, Align::Left, false);
+                self.hits.push(HitRegion { rect: cr, id: "p:home".into(), tooltip: Some("Tishrīn Home".into()) });
+            }
+        }
+
+        self.surface.end_and_present(hwnd, x, y, 255);
+    }
+
+    pub fn hit_test(&self, x: f32, y: f32) -> Option<String> {
+        // Reverse so buttons inside center pill (pause/stop) win over pill body
+        for h in self.hits.iter().rev() {
+            if h.rect.contains(x, y) {
+                return Some(h.id.clone());
+            }
+        }
+        None
+    }
+
+    pub fn hit_rect(&self, id: &str) -> Option<Rect> {
+        self.hits.iter().find(|h| h.id == id).map(|h| h.rect)
+    }
+}
+
+pub fn id_to_panel(id: &str) -> Option<PanelKind> {
+    match id {
+        "p:home" => Some(PanelKind::Home),
+        "p:search" => Some(PanelKind::Search),
+        "p:quick" => Some(PanelKind::QuickControls),
+        "p:wallpaper" => Some(PanelKind::Wallpaper),
+        "p:calendar" => Some(PanelKind::Calendar),
+        "p:alerts" => Some(PanelKind::Alerts),
+        "w:ai_usage" | "w:ai" => Some(PanelKind::AiUsage),
+        "w:cpu" => Some(PanelKind::Cpu),
+        "w:gpu" => Some(PanelKind::Gpu),
+        "w:memory" => Some(PanelKind::Memory),
+        "w:net" => Some(PanelKind::Network),
+        "w:temp" => Some(PanelKind::Temp),
+        "w:disk" => Some(PanelKind::Disk),
+        _ => None,
+    }
+}
+
+fn normalize_id(raw: &str) -> &str {
+    match raw {
+        "storage" => "disk",
+        "world_clock" => "clocks",
+        other => other,
+    }
+}
+
+fn format_time_short(now: chrono::DateTime<chrono::Local>, use_24h: bool) -> String {
+    if use_24h {
+        now.format("%H:%M").to_string()
+    } else {
+        now.format("%l:%M %p").to_string().trim().to_string()
+    }
+}
+
+fn get_cached_icon(state: &Arc<AppState>, target: &str) -> Option<String> {
+    {
+        let d = state.data.lock().unwrap();
+        if let Some(cached) = d.icon_cache.get(target) {
+            return cached.clone();
+        }
+    }
+    let extracted = win32::icons::extract_app_icon_png(target);
+    state
+        .data
+        .lock()
+        .unwrap()
+        .icon_cache
+        .insert(target.to_string(), extracted.clone());
+    extracted
+}
+
+fn build_dock(
+    state: &Arc<AppState>,
+    pins: &[InstalledApp],
+    wins: &[WindowInfo],
+) -> Vec<DockEntry> {
+    let norm = |s: &str| {
+        s.to_lowercase()
+            .replace(".exe", "")
+            .replace(".lnk", "")
+            .replace(' ', "")
+    };
+    let mut items = Vec::new();
+    let mut matched = std::collections::HashSet::new();
+    for pin in pins.iter().take(6) {
+        let pn = norm(&pin.name);
+        let found = wins.iter().find(|w| {
+            let wn = norm(&w.app_name);
+            let exe = norm(w.exe_path.split(['\\', '/']).last().unwrap_or(""));
+            (pn.contains("explorer") && exe.contains("explorer"))
+                || (pn.contains("edge") && exe == "msedge")
+                || (pn.contains("discord") && exe == "discord")
+                || (!pn.is_empty() && (wn == pn || exe == pn))
+        });
+        if let Some(w) = found {
+            for lw in wins {
+                if norm(&lw.exe_path.split(['\\', '/']).last().unwrap_or(""))
+                    == norm(&w.exe_path.split(['\\', '/']).last().unwrap_or(""))
+                {
+                    matched.insert(lw.hwnd);
+                }
+            }
+        }
+        let icon_url = pin
+            .icon_data_url
+            .clone()
+            .or_else(|| get_cached_icon(state, &pin.path));
+        items.push(DockEntry {
+            name: pin.name.clone(),
+            path: pin.path.clone(),
+            icon_url,
+            hwnd: found.map(|w| w.hwnd),
+            running: found.is_some(),
+        });
+    }
+    let mut seen_exes = std::collections::HashSet::new();
+    for w in wins {
+        if matched.contains(&w.hwnd) {
+            continue;
+        }
+        let key = norm(w.exe_path.split(['\\', '/']).last().unwrap_or(&w.app_name));
+        if key.contains("tishrin") || key.is_empty() || !seen_exes.insert(key) {
+            continue;
+        }
+        let icon_url = w
+            .icon_data_url
+            .clone()
+            .or_else(|| get_cached_icon(state, &w.exe_path));
+        items.push(DockEntry {
+            name: if w.app_name == "ApplicationFrameHost" {
+                w.title.clone()
+            } else {
+                w.app_name.clone()
+            },
+            path: w.exe_path.clone(),
+            icon_url,
+            hwnd: Some(w.hwnd),
+            running: true,
+        });
+    }
+    items
+}
+
+pub fn handle_direct_bar_action(state: &Arc<AppState>, id: &str) -> bool {
+    match id {
+        "a:desktop" => {
+            let _ = win32::tray::power_action("desktop");
+            true
+        }
+        "a:night" => {
+            let _ = system::controls::toggle_night_light();
+            state.refresh_controls();
+            true
+        }
+        "a:awake" => {
+            let cur = state.data.lock().unwrap().controls.as_ref().map(|c| c.keep_awake).unwrap_or(false);
+            system::controls::set_keep_awake(!cur);
+            state.refresh_controls();
+            true
+        }
+        "a:dnd" => {
+            let cur = state.data.lock().unwrap().controls.as_ref().map(|c| c.dnd).unwrap_or(false);
+            system::controls::set_dnd(!cur);
+            state.refresh_controls();
+            true
+        }
+        "a:snip" => {
+            let _ = win32::tray::power_action("snip");
+            true
+        }
+        "a:osk" => {
+            let _ = win32::tray::power_action("osk");
+            true
+        }
+        "a:kbd" => {
+            let list = system::controls::list_keyboard_layouts();
+            if list.len() > 1 {
+                let idx = list.iter().position(|k| k.is_active).unwrap_or(0);
+                let next_hkl = list[(idx + 1) % list.len()].hkl;
+                let _ = system::controls::set_keyboard_layout(next_hkl);
+                let mut d = state.data.lock().unwrap();
+                d.kbd_layouts = list
+                    .into_iter()
+                    .map(|mut k| {
+                        k.is_active = k.hkl == next_hkl;
+                        k
+                    })
+                    .collect();
+                drop(d);
+                state.notify_redraw();
+            } else {
+                let _ = win32::tray::launch_target("ms-settings:regionlanguage");
+            }
+            true
+        }
+        "t:toggle" => {
+            let mut d = state.data.lock().unwrap();
+            if let Some(ref mut tm) = d.timer {
+                tm.running = !tm.running;
+            }
+            drop(d);
+            state.notify_redraw();
+            true
+        }
+        "t:stop" => {
+            state.data.lock().unwrap().timer = None;
+            state.notify_redraw();
+            true
+        }
+        s if s.starts_with("win:") => {
+            if let Ok(h) = s[4..].parse::<u64>() {
+                let _ = win32::windows::activate_window(h);
+            }
+            true
+        }
+        s if s.starts_with("run:") => {
+            let _ = win32::tray::launch_target(&s[4..]);
+            true
+        }
+        _ => false,
+    }
+}

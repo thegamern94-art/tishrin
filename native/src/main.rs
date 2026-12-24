@@ -1,0 +1,617 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+// Re-export every pure-Rust backend module from `src-tauri/src/` at crate root
+// so zero backend files need modification or duplication.
+#[path = "../../src-tauri/src/config.rs"]
+pub mod config;
+#[path = "../../src-tauri/src/db.rs"]
+pub mod db;
+#[path = "../../src-tauri/src/models.rs"]
+pub mod models;
+
+pub mod bluetooth {
+    #[path = "../../../src-tauri/src/bluetooth/devices.rs"]
+    pub mod devices;
+}
+pub mod calendar {
+    #[path = "../../../src-tauri/src/calendar/service.rs"]
+    pub mod service;
+}
+pub mod media {
+    #[path = "../../../src-tauri/src/media/lyrics.rs"]
+    pub mod lyrics;
+    #[path = "../../../src-tauri/src/media/smtc.rs"]
+    pub mod smtc;
+}
+pub mod notify {
+    #[path = "../../../src-tauri/src/notify/listener.rs"]
+    pub mod listener;
+}
+pub mod search {
+    #[path = "../../../src-tauri/src/search/engine.rs"]
+    pub mod engine;
+}
+pub mod system {
+    #[path = "../../../src-tauri/src/system/controls.rs"]
+    pub mod controls;
+    #[path = "../../../src-tauri/src/system/telemetry.rs"]
+    pub mod telemetry;
+}
+pub mod theme {
+    #[path = "../../../src-tauri/src/theme/palette.rs"]
+    pub mod palette;
+}
+pub mod weather {
+    #[path = "../../../src-tauri/src/weather/open_meteo.rs"]
+    pub mod open_meteo;
+}
+pub mod widgets {
+    #[path = "../../../src-tauri/src/widgets/ai_usage.rs"]
+    pub mod ai_usage;
+    #[path = "../../../src-tauri/src/widgets/connectors.rs"]
+    pub mod connectors;
+    #[path = "../../../src-tauri/src/widgets/service.rs"]
+    pub mod service;
+}
+pub mod win32 {
+    #[path = "../../../src-tauri/src/win32/icons.rs"]
+    pub mod icons;
+    #[path = "../../../src-tauri/src/win32/taskbar.rs"]
+    pub mod taskbar;
+    #[path = "../../../src-tauri/src/win32/tray.rs"]
+    pub mod tray;
+    #[path = "../../../src-tauri/src/win32/windows.rs"]
+    pub mod windows;
+}
+
+mod bar;
+mod gfx;
+mod hotkeys;
+mod panel;
+mod state;
+mod switcher;
+
+use bar::{handle_direct_bar_action, id_to_panel, BarView, BAR_HEIGHT};
+use gfx::GfxContext;
+use panel::PanelView;
+use state::{
+    restore_taskbar_safe, AppState, PanelKind, WM_APP_OPEN_SEARCH, WM_APP_OPEN_SETTINGS,
+    WM_APP_QUIT, WM_APP_REDRAW, WM_APP_TOGGLE_SWITCHER,
+};
+use std::cell::RefCell;
+use std::sync::Arc;
+use switcher::SwitcherView;
+use windows::core::w;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, VK_BACK, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, LoadCursorW, PostQuitMessage,
+    RegisterClassW, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, CW_USEDEFAULT,
+    IDC_ARROW, MSG, SW_HIDE, SW_SHOW, WM_ACTIVATE, WM_CHAR, WM_DESTROY, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+};
+
+struct UiHost {
+    state: Arc<AppState>,
+    gfx: GfxContext,
+    bar: BarView,
+    panel: PanelView,
+    switcher: SwitcherView,
+    bar_hwnd: HWND,
+    panel_hwnd: HWND,
+    switcher_hwnd: HWND,
+    screen_w: i32,
+    screen_h: i32,
+    timer_ticks: u32,
+}
+
+thread_local! {
+    static HOST: RefCell<Option<UiHost>> = const { RefCell::new(None) };
+}
+
+fn bar_position_xy(state: &Arc<AppState>, sh: i32) -> (i32, i32) {
+    let pos = state.data.lock().unwrap().config.bar_position.clone();
+    if pos == "bottom" {
+        (0, sh - BAR_HEIGHT)
+    } else {
+        (0, 0)
+    }
+}
+
+fn trim_working_set() {
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+fn main() {
+    if std::env::args().any(|a| a == "--restore-taskbar") {
+        restore_taskbar_safe();
+        return;
+    }
+
+    // Panic hook logs crash details and guarantees Windows taskbar + work area are restored cleanly
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let log_path = config::app_data_dir().join("native-panic.log");
+        let _ = std::fs::write(log_path, format!("{info}\n"));
+        restore_taskbar_safe();
+        default_hook(info);
+    }));
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    let state = AppState::new(rt.handle().clone());
+
+    let (sw, sh) = win32::taskbar::primary_screen_size();
+    let gfx = GfxContext::new().expect("Direct2D/DirectWrite init");
+    let bar_view = BarView::new(&gfx, sw).expect("bar surface");
+    let panel_view = PanelView::new(&gfx).expect("panel surface");
+    let switcher_view = SwitcherView::new(&gfx).expect("switcher surface");
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap();
+        let cursor = LoadCursorW(None, IDC_ARROW).unwrap();
+
+        let bar_cls = w!("TishrinNativeBar");
+        let panel_cls = w!("TishrinNativePanel");
+        let sw_cls = w!("TishrinNativeSwitcher");
+
+        let _ = RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(bar_wndproc),
+            hInstance: hinst.into(),
+            hCursor: cursor,
+            lpszClassName: bar_cls,
+            ..Default::default()
+        });
+        let _ = RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(panel_wndproc),
+            hInstance: hinst.into(),
+            hCursor: cursor,
+            lpszClassName: panel_cls,
+            ..Default::default()
+        });
+        let _ = RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(switcher_wndproc),
+            hInstance: hinst.into(),
+            hCursor: cursor,
+            lpszClassName: sw_cls,
+            ..Default::default()
+        });
+
+        let bar_hwnd = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            bar_cls,
+            w!("Tishrin Bar"),
+            WS_POPUP,
+            0,
+            0,
+            sw,
+            BAR_HEIGHT,
+            None,
+            None,
+            hinst,
+            None,
+        )
+        .expect("bar hwnd");
+
+        let panel_hwnd = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            panel_cls,
+            w!("Tishrin Panel"),
+            WS_POPUP,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            400,
+            480,
+            None,
+            None,
+            hinst,
+            None,
+        )
+        .expect("panel hwnd");
+
+        let switcher_hwnd = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            sw_cls,
+            w!("Tishrin Switcher"),
+            WS_POPUP,
+            0,
+            0,
+            600,
+            160,
+            None,
+            None,
+            hinst,
+            None,
+        )
+        .expect("switcher hwnd");
+
+        {
+            let mut d = state.data.lock().unwrap();
+            d.bar_hwnd = bar_hwnd.0 as isize;
+            d.panel_hwnd = panel_hwnd.0 as isize;
+            d.switcher_hwnd = switcher_hwnd.0 as isize;
+        }
+
+        let cfg = state.data.lock().unwrap().config.clone();
+        win32::taskbar::register_appbar(bar_hwnd.0 as isize, &cfg.bar_position, BAR_HEIGHT);
+        if cfg.hide_windows_taskbar {
+            win32::taskbar::hide_windows_taskbar();
+            win32::taskbar::reclaim_work_area(&cfg.bar_position, BAR_HEIGHT);
+        }
+
+        hotkeys::start_hook(
+            bar_hwnd.0 as isize,
+            cfg.intercept_win_key,
+            cfg.intercept_alt_tab,
+        );
+
+        let _ = ShowWindow(bar_hwnd, SW_SHOW);
+        let _ = SetTimer(bar_hwnd, 1, 250, None);
+
+        HOST.with(|cell| {
+            *cell.borrow_mut() = Some(UiHost {
+                state: state.clone(),
+                gfx,
+                bar: bar_view,
+                panel: panel_view,
+                switcher: switcher_view,
+                bar_hwnd,
+                panel_hwnd,
+                switcher_hwnd,
+                screen_w: sw,
+                screen_h: sh,
+                timer_ticks: 0,
+            });
+        });
+
+        render_bar();
+        state.spawn_background();
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    restore_taskbar_safe();
+}
+
+fn render_bar() {
+    HOST.with(|cell| {
+        if let Some(h) = cell.borrow_mut().as_mut() {
+            let (bx, by) = bar_position_xy(&h.state, h.screen_h);
+            h.bar.render(h.bar_hwnd, &mut h.gfx, &h.state, bx, by, h.screen_w);
+        }
+    });
+}
+
+fn render_panel() {
+    HOST.with(|cell| {
+        if let Some(h) = cell.borrow_mut().as_mut() {
+            if h.panel.kind != PanelKind::None {
+                h.panel
+                    .render(h.panel_hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
+            }
+        }
+    });
+}
+
+fn open_panel_kind(kind: PanelKind, anchor_cx: i32) {
+    HOST.with(|cell| {
+        if let Some(h) = cell.borrow_mut().as_mut() {
+            if h.panel.kind == kind {
+                h.panel.kind = PanelKind::None;
+                unsafe {
+                    let _ = ShowWindow(h.panel_hwnd, SW_HIDE);
+                }
+                return;
+            }
+            h.panel.open(kind, anchor_cx, &h.state);
+            h.panel
+                .render(h.panel_hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
+            unsafe {
+                let _ = ShowWindow(h.panel_hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(h.panel_hwnd);
+            }
+        }
+    });
+}
+
+fn close_panel() {
+    HOST.with(|cell| {
+        if let Some(h) = cell.borrow_mut().as_mut() {
+            h.panel.kind = PanelKind::None;
+            let _ = h.panel.surface.resize(1, 1);
+            h.panel.surface.clear_bitmap_cache();
+            unsafe {
+                let _ = ShowWindow(h.panel_hwnd, SW_HIDE);
+            }
+        }
+    });
+    trim_working_set();
+}
+
+unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_APP_REDRAW => {
+            render_bar();
+            LRESULT(0)
+        }
+        WM_APP_OPEN_SEARCH => {
+            let sw = HOST.with(|c| c.borrow().as_ref().map(|h| h.screen_w).unwrap_or(1920));
+            open_panel_kind(PanelKind::Search, sw / 2);
+            LRESULT(0)
+        }
+        WM_APP_OPEN_SETTINGS => {
+            let sw = HOST.with(|c| c.borrow().as_ref().map(|h| h.screen_w).unwrap_or(1920));
+            open_panel_kind(PanelKind::Settings, sw / 2);
+            LRESULT(0)
+        }
+        WM_APP_TOGGLE_SWITCHER => {
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow_mut().as_mut() {
+                    h.switcher.open_or_cycle(&h.state);
+                    if h.switcher.visible {
+                        h.switcher
+                            .render(h.switcher_hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
+                        let _ = ShowWindow(h.switcher_hwnd, SW_SHOW);
+                        let _ = SetForegroundWindow(h.switcher_hwnd);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_APP_QUIT => {
+            restore_taskbar_safe();
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            let mut need_bar = false;
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow_mut().as_mut() {
+                    h.timer_ticks = h.timer_ticks.wrapping_add(1);
+                    h.bar.anim_t += 0.25;
+                    let media_playing = h.state.data.lock().unwrap().media.as_ref().map(|m| m.active && m.playing).unwrap_or(false);
+                    let timer_active = h.state.data.lock().unwrap().timer.as_ref().map(|t| t.running).unwrap_or(false);
+                    if timer_active && h.timer_ticks % 4 == 0 {
+                        let mut d = h.state.data.lock().unwrap();
+                        if let Some(ref mut tm) = d.timer {
+                            if tm.remaining_secs <= 1 {
+                                d.timer = None;
+                            } else {
+                                tm.remaining_secs -= 1;
+                            }
+                        }
+                        need_bar = true;
+                    }
+                    // Animate bar smoothly when playing music or timer running, else gently every 1s for mascot
+                    if media_playing || h.timer_ticks % 4 == 0 {
+                        need_bar = true;
+                    }
+                    // Trim unused heap/standby pages periodically to keep RAM well under 50 MB
+                    if h.timer_ticks == 16 || h.timer_ticks % 120 == 0 {
+                        trim_working_set();
+                    }
+                }
+            });
+            if need_bar {
+                render_bar();
+                render_panel();
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 & 0xFFFF) as i16 as f32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            let changed = HOST.with(|cell| {
+                if let Some(h) = cell.borrow_mut().as_mut() {
+                    let hit = h.bar.hit_test(x, y);
+                    if hit != h.bar.hover_id {
+                        h.bar.hover_id = hit;
+                        return true;
+                    }
+                }
+                false
+            });
+            if changed {
+                render_bar();
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as f32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            let action = HOST.with(|cell| {
+                cell.borrow().as_ref().and_then(|h| {
+                    let id = h.bar.hit_test(x, y)?;
+                    let r = h.bar.hit_rect(&id)?;
+                    Some((id, (r.x + r.w / 2.0).round() as i32, h.state.clone()))
+                })
+            });
+            if let Some((id, cx, state)) = action {
+                if !handle_direct_bar_action(&state, &id) {
+                    if let Some(pk) = id_to_panel(&id) {
+                        open_panel_kind(pk, cx);
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            restore_taskbar_safe();
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_APP_REDRAW => {
+            render_panel();
+            LRESULT(0)
+        }
+        WM_ACTIVATE => {
+            // Close panel when user clicks away
+            if (wparam.0 & 0xFFFF) == 0 {
+                close_panel();
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let x = (lparam.0 & 0xFFFF) as i16 as f32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow_mut().as_mut() {
+                    if h.panel.dragging_vol || h.panel.dragging_bri {
+                        h.panel.on_drag(x, &h.state);
+                    } else {
+                        let hit = h.panel.hit_test(x, y);
+                        if hit != h.panel.hover_id {
+                            h.panel.hover_id = hit;
+                            h.panel.render(h.panel_hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as f32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            let mut should_close = false;
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow_mut().as_mut() {
+                    if let Some(id) = h.panel.hit_test(x, y) {
+                        should_close = h.panel.handle_click(&id, x, &h.state);
+                        if h.panel.dragging_vol || h.panel.dragging_bri {
+                            let _ = SetCapture(hwnd);
+                        }
+                    }
+                }
+            });
+            if should_close {
+                close_panel();
+            } else {
+                render_panel();
+                render_bar();
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow_mut().as_mut() {
+                    if h.panel.dragging_vol || h.panel.dragging_bri {
+                        h.panel.dragging_vol = false;
+                        h.panel.dragging_bri = false;
+                        let _ = ReleaseCapture();
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            let vk = wparam.0 as u16;
+            let mut should_close = false;
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow_mut().as_mut() {
+                    if vk == VK_ESCAPE.0 {
+                        should_close = true;
+                    } else if h.panel.kind == PanelKind::Search {
+                        if vk == VK_BACK.0 {
+                            h.panel.search_query.pop();
+                            h.panel.search_selected = 0;
+                        } else if vk == VK_DOWN.0 {
+                            h.panel.search_selected = h.panel.search_selected.saturating_add(1).min(7);
+                        } else if vk == VK_UP.0 {
+                            h.panel.search_selected = h.panel.search_selected.saturating_sub(1);
+                        } else if vk == VK_RETURN.0 {
+                            let apps = h.state.data.lock().unwrap().installed_apps.clone();
+                            let results = search::engine::run_search(&h.panel.search_query, &apps);
+                            if let Some(res) = results.get(h.panel.search_selected).or_else(|| results.first()) {
+                                h.panel.execute_search_payload(&res.payload, &h.state);
+                                should_close = true;
+                            }
+                        }
+                    }
+                }
+            });
+            if should_close {
+                close_panel();
+            } else {
+                render_panel();
+            }
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            let ch = char::from_u32(wparam.0 as u32);
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow_mut().as_mut() {
+                    if h.panel.kind == PanelKind::Search {
+                        if let Some(c) = ch {
+                            if !c.is_control() {
+                                h.panel.search_query.push(c);
+                                h.panel.search_selected = 0;
+                            }
+                        }
+                    }
+                }
+            });
+            render_panel();
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe extern "system" fn switcher_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_ACTIVATE => {
+            if (wparam.0 & 0xFFFF) == 0 {
+                HOST.with(|cell| {
+                    if let Some(h) = cell.borrow_mut().as_mut() {
+                        h.switcher.visible = false;
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            let vk = wparam.0 as u16;
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow_mut().as_mut() {
+                    if vk == VK_ESCAPE.0 {
+                        h.switcher.visible = false;
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                    } else if vk == VK_RETURN.0 {
+                        h.switcher.confirm();
+                        let _ = ShowWindow(hwnd, SW_HIDE);
+                    } else if (b'1' as u16..=b'9' as u16).contains(&vk) {
+                        let idx = (vk - b'1' as u16) as usize;
+                        if idx < h.switcher.windows.len() {
+                            h.switcher.selected = idx;
+                            h.switcher.confirm();
+                            let _ = ShowWindow(hwnd, SW_HIDE);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}

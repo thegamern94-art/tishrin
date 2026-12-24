@@ -1,0 +1,547 @@
+use crate::config::{load_config, save_config, AppConfig};
+use crate::db::Database;
+use crate::models::{
+    AiUsageSnapshot, AudioOutputDevice, InstalledApp, KeyboardLayoutInfo, MediaState,
+    NotificationItem, TelemetrySnapshot, ThemePalette, WallpaperEntry, WeatherData, WindowInfo,
+};
+use crate::{
+    media, notify, system, theme, weather, widgets,
+    win32::{icons, taskbar, windows},
+};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use ::windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use ::windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+pub const WM_APP_REDRAW: u32 = 0x8000 + 101;
+pub const WM_APP_OPEN_SEARCH: u32 = 0x8000 + 102;
+pub const WM_APP_TOGGLE_SWITCHER: u32 = 0x8000 + 103;
+pub const WM_APP_OPEN_SETTINGS: u32 = 0x8000 + 104;
+pub const WM_APP_QUIT: u32 = 0x8000 + 105;
+#[allow(dead_code)]
+pub const WM_APP_TRAY: u32 = 0x8000 + 110;
+
+pub const MASCOT_IDLE: &[u8] = include_bytes!("../../src/assets/mascot/idle.png");
+pub const MASCOT_BLINK: &[u8] = include_bytes!("../../src/assets/mascot/blink.png");
+pub const MASCOT_WINK: &[u8] = include_bytes!("../../src/assets/mascot/wink.png");
+pub const MASCOT_SLEEPY: &[u8] = include_bytes!("../../src/assets/mascot/sleepy.png");
+pub const MASCOT_IDLE_LIGHT: &[u8] = include_bytes!("../../src/assets/mascot/idle-light.png");
+
+#[derive(Clone, Debug)]
+pub struct ActiveTimer {
+    pub total_secs: u64,
+    pub remaining_secs: u64,
+    pub label: String,
+    pub running: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PanelKind {
+    None,
+    Home,
+    Search,
+    QuickControls,
+    AiUsage,
+    Cpu,
+    Gpu,
+    Memory,
+    Network,
+    Temp,
+    Disk,
+    Settings,
+    Wallpaper,
+    Calendar,
+    Alerts,
+    AudioOutputs,
+}
+
+pub struct SharedData {
+    pub config: AppConfig,
+    pub theme: ThemePalette,
+    pub telemetry: Option<TelemetrySnapshot>,
+    pub media: Option<MediaState>,
+    pub weather: Option<WeatherData>,
+    pub ai_usage: Option<AiUsageSnapshot>,
+    pub controls: Option<crate::models::SystemControlsState>,
+    pub audio_outputs: Vec<AudioOutputDevice>,
+    pub kbd_layouts: Vec<KeyboardLayoutInfo>,
+    pub pinned_apps: Vec<InstalledApp>,
+    pub live_windows: Vec<WindowInfo>,
+    pub installed_apps: Vec<InstalledApp>,
+    pub icon_cache: HashMap<String, Option<String>>,
+    pub toast: Option<(NotificationItem, u64)>,
+    pub timer: Option<ActiveTimer>,
+    pub wallhaven_items: Vec<WallpaperEntry>,
+    pub history_items: Vec<WallpaperEntry>,
+    pub wallpaper_tab: usize, // 0 = Wallhaven, 1 = History
+    pub status_note: String,
+    pub bar_hwnd: isize,
+    pub panel_hwnd: isize,
+    pub switcher_hwnd: isize,
+}
+
+pub struct AppState {
+    pub data: Mutex<SharedData>,
+    pub db: Arc<Database>,
+    pub telemetry_svc: Arc<system::telemetry::TelemetryService>,
+    pub rt: tokio::runtime::Handle,
+}
+
+impl AppState {
+    pub fn new(rt: tokio::runtime::Handle) -> Arc<Self> {
+        let cfg = load_config();
+        let db = Arc::new(Database::open().expect("open tishrin.db"));
+        let telemetry_svc = Arc::new(system::telemetry::TelemetryService::new());
+        let wp_path = theme::palette::get_active_wallpaper_path();
+        let pal = wp_path
+            .as_deref()
+            .map(theme::palette::extract_palette_from_path)
+            .unwrap_or_default();
+
+        let state = Arc::new(Self {
+            data: Mutex::new(SharedData {
+                config: cfg,
+                theme: pal,
+                telemetry: None,
+                media: None,
+                weather: None,
+                ai_usage: None,
+                controls: None,
+                audio_outputs: Vec::new(),
+                kbd_layouts: system::controls::list_keyboard_layouts(),
+                pinned_apps: Vec::new(),
+                live_windows: Vec::new(),
+                installed_apps: Vec::new(),
+                icon_cache: HashMap::new(),
+                toast: None,
+                timer: None,
+                wallhaven_items: Vec::new(),
+                history_items: Vec::new(),
+                wallpaper_tab: 0,
+                status_note: String::new(),
+                bar_hwnd: 0,
+                panel_hwnd: 0,
+                switcher_hwnd: 0,
+            }),
+            db,
+            telemetry_svc,
+            rt,
+        });
+        state
+    }
+
+    pub fn notify_redraw(&self) {
+        let (bar, panel) = {
+            let d = self.data.lock().unwrap();
+            (d.bar_hwnd, d.panel_hwnd)
+        };
+        unsafe {
+            if bar != 0 {
+                let _ = PostMessageW(HWND(bar as *mut _), WM_APP_REDRAW, WPARAM(0), LPARAM(0));
+            }
+            if panel != 0 {
+                let _ = PostMessageW(HWND(panel as *mut _), WM_APP_REDRAW, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    pub fn save_config(&self) {
+        let cfg = self.data.lock().unwrap().config.clone();
+        let _ = save_config(&cfg);
+        self.notify_redraw();
+    }
+
+    pub fn spawn_background(self: &Arc<Self>) {
+        // Initial fast load of pinned taskbar apps, live windows, brightness support, installed apps
+        {
+            let st = self.clone();
+            self.rt.spawn_blocking(move || {
+                let _ = system::controls::is_brightness_supported();
+                let pins = icons::list_windows_taskbar_pinned();
+                let wins = windows::list_windows(false);
+                let apps = crate::search::engine::index_installed_apps();
+                {
+                    let mut d = st.data.lock().unwrap();
+                    d.pinned_apps = pins;
+                    d.live_windows = wins;
+                    d.installed_apps = apps;
+                }
+                st.notify_redraw();
+            });
+        }
+
+        // Initial controls read
+        {
+            let st = self.clone();
+            self.rt.spawn_blocking(move || {
+                let ctrl = system::controls::controls_state();
+                let outs = system::controls::list_audio_outputs();
+                let mut d = st.data.lock().unwrap();
+                d.controls = Some(ctrl);
+                d.audio_outputs = outs;
+                drop(d);
+                st.notify_redraw();
+            });
+        }
+
+        // Telemetry loop (3s)
+        {
+            let st = self.clone();
+            self.rt.spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(3));
+                loop {
+                    tick.tick().await;
+                    let svc = st.telemetry_svc.clone();
+                    if let Ok(snap) = tokio::task::spawn_blocking(move || svc.snapshot()).await {
+                        st.data.lock().unwrap().telemetry = Some(snap);
+                        st.notify_redraw();
+                    }
+                }
+            });
+        }
+
+        // SMTC Media + synced lyrics (2s, emits redraw only on change)
+        {
+            let st = self.clone();
+            self.rt.spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(2));
+                let mut last_sig = String::new();
+                loop {
+                    tick.tick().await;
+                    let lyrics_enabled = st.data.lock().unwrap().config.lyrics_enabled;
+                    if let Ok(mut m) = tokio::task::spawn_blocking(media::smtc::get_media_state).await {
+                        if m.active && lyrics_enabled {
+                            let lines = media::lyrics::fetch_synced_lyrics(&m.title, &m.artist).await;
+                            m.lyric_line = media::lyrics::current_line(&lines, m.position_secs);
+                            m.lyrics = lines;
+                        }
+                        let sig = format!(
+                            "{}|{}|{}|{}|{}",
+                            m.active,
+                            m.playing,
+                            m.title,
+                            m.lyric_line.as_deref().unwrap_or(""),
+                            if m.playing { m.position_secs as u64 / 4 } else { 0 }
+                        );
+                        if sig != last_sig {
+                            last_sig = sig;
+                            st.data.lock().unwrap().media = Some(m);
+                            st.notify_redraw();
+                        }
+                    }
+                }
+            });
+        }
+
+        // Live windows & keyboard layout (4s)
+        {
+            let st = self.clone();
+            self.rt.spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(4));
+                loop {
+                    tick.tick().await;
+                    if let Ok((wins, kbds)) = tokio::task::spawn_blocking(|| {
+                        (windows::list_windows(false), system::controls::list_keyboard_layouts())
+                    })
+                    .await
+                    {
+                        let mut d = st.data.lock().unwrap();
+                        d.live_windows = wins;
+                        d.kbd_layouts = kbds;
+                    }
+                    st.notify_redraw();
+                }
+            });
+        }
+
+        // AI Usage (`agy /usage` + local today tokens, 5 min)
+        {
+            let st = self.clone();
+            self.rt.spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(300));
+                loop {
+                    tick.tick().await;
+                    let keys = st.data.lock().unwrap().config.api_keys.clone();
+                    let snap = widgets::ai_usage::fetch_ai_usage(&keys).await;
+                    st.data.lock().unwrap().ai_usage = Some(snap);
+                    st.notify_redraw();
+                }
+            });
+        }
+
+        // Weather (15 min)
+        {
+            let st = self.clone();
+            self.rt.spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(900));
+                loop {
+                    tick.tick().await;
+                    let city = st.data.lock().unwrap().config.weather_city.clone();
+                    if let Ok(w) = weather::open_meteo::fetch_weather(&city).await {
+                        st.data.lock().unwrap().weather = Some(w);
+                        st.notify_redraw();
+                    }
+                }
+            });
+        }
+
+        // Wallpaper watcher (10s)
+        {
+            let st = self.clone();
+            self.rt.spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(10));
+                loop {
+                    tick.tick().await;
+                    let cur = theme::palette::get_active_wallpaper_path();
+                    let changed = st.data.lock().unwrap().theme.wallpaper_path != cur;
+                    if changed {
+                        if let Some(p) = cur {
+                            let pal = tokio::task::spawn_blocking(move || {
+                                theme::palette::extract_palette_from_path(&p)
+                            })
+                            .await
+                            .ok();
+                            if let Some(pal) = pal {
+                                st.data.lock().unwrap().theme = pal;
+                                st.notify_redraw();
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Notifications watcher (6s)
+        {
+            let st = self.clone();
+            self.rt.spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(6));
+                loop {
+                    tick.tick().await;
+                    let fresh = tokio::task::spawn_blocking(notify::listener::poll_windows_notifications)
+                        .await
+                        .unwrap_or_default();
+                    let now_ms = chrono::Utc::now().timestamp_millis() as u64;
+                    let mut changed = false;
+                    for item in fresh {
+                        let _ = st.db.record_notification(&item);
+                        st.data.lock().unwrap().toast = Some((item, now_ms + 5500));
+                        changed = true;
+                    }
+                    {
+                        let mut d = st.data.lock().unwrap();
+                        if let Some((_, exp)) = d.toast {
+                            if now_ms >= exp {
+                                d.toast = None;
+                                changed = true;
+                            }
+                        }
+                    }
+                    if changed {
+                        st.notify_redraw();
+                    }
+                }
+            });
+        }
+    }
+
+    pub fn refresh_ai_usage(self: &Arc<Self>) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            let keys = st.data.lock().unwrap().config.api_keys.clone();
+            let snap = widgets::ai_usage::fetch_ai_usage(&keys).await;
+            st.data.lock().unwrap().ai_usage = Some(snap);
+            st.notify_redraw();
+        });
+    }
+
+    pub fn refresh_controls(self: &Arc<Self>) {
+        let st = self.clone();
+        self.rt.spawn_blocking(move || {
+            let ctrl = system::controls::controls_state();
+            let outs = system::controls::list_audio_outputs();
+            let mut d = st.data.lock().unwrap();
+            d.controls = Some(ctrl);
+            d.audio_outputs = outs;
+            drop(d);
+            st.notify_redraw();
+        });
+    }
+
+    pub fn load_wallhaven(self: &Arc<Self>, query: String, category: String) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            st.data.lock().unwrap().status_note = "Loading Wallhaven…".into();
+            st.notify_redraw();
+            match widgets::service::search_wallhaven(&query, &category, "toplist", 1).await {
+                Ok(list) => {
+                    let mut d = st.data.lock().unwrap();
+                    d.wallhaven_items = list;
+                    d.status_note.clear();
+                }
+                Err(e) => {
+                    st.data.lock().unwrap().status_note = format!("Wallhaven: {e}");
+                }
+            }
+            st.notify_redraw();
+        });
+    }
+
+    pub fn load_wallpaper_history(self: &Arc<Self>) {
+        let st = self.clone();
+        self.rt.spawn_blocking(move || {
+            use base64::{engine::general_purpose::STANDARD as B64, Engine};
+            use image::GenericImageView;
+            let mut paths = st.data.lock().unwrap().config.wallpaper_history.clone();
+            if let Some(cur) = theme::palette::get_active_wallpaper_path() {
+                if !paths.contains(&cur) {
+                    paths.insert(0, cur);
+                }
+            }
+            let wp_dir = crate::config::app_data_dir().join("wallpapers");
+            if let Ok(entries) = std::fs::read_dir(wp_dir) {
+                for e in entries.flatten() {
+                    let p = e.path();
+                    if p.is_file() {
+                        let s = p.to_string_lossy().to_string();
+                        if !paths.contains(&s) {
+                            paths.push(s);
+                        }
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            for (i, p) in paths.into_iter().take(24).enumerate() {
+                let path = std::path::Path::new(&p);
+                if !path.exists() {
+                    continue;
+                }
+                let Ok(img) = image::open(path) else {
+                    continue;
+                };
+                let (w, h) = img.dimensions();
+                let thumb = img
+                    .resize_to_fill(220, 128, image::imageops::FilterType::Triangle)
+                    .to_rgb8();
+                let mut jpg = std::io::Cursor::new(Vec::new());
+                if thumb.write_to(&mut jpg, image::ImageFormat::Jpeg).is_err() {
+                    continue;
+                }
+                let title = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Wallpaper")
+                    .to_string();
+                out.push(WallpaperEntry {
+                    id: format!("hist-{i}"),
+                    title,
+                    artist: "History".into(),
+                    category: "History".into(),
+                    kind: "local".into(),
+                    resolution: format!("{w}x{h}"),
+                    thumb_url: format!("data:image/jpeg;base64,{}", B64.encode(jpg.into_inner())),
+                    full_url: p,
+                });
+            }
+            st.data.lock().unwrap().history_items = out;
+            st.notify_redraw();
+        });
+    }
+
+    pub fn apply_wallpaper(self: &Arc<Self>, id: String, url: String) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            st.data.lock().unwrap().status_note = "Applying wallpaper…".into();
+            st.notify_redraw();
+            let prev = theme::palette::get_active_wallpaper_path();
+            let dest = if std::path::Path::new(&url).exists() {
+                Ok(std::path::PathBuf::from(&url))
+            } else {
+                widgets::service::download_wallpaper(&id, &url).await
+            };
+            match dest {
+                Ok(path) => {
+                    let dest_str = path.to_string_lossy().to_string();
+                    if theme::palette::set_windows_wallpaper(&dest_str).is_ok() {
+                        let pal = theme::palette::extract_palette_from_path(&dest_str);
+                        let mut d = st.data.lock().unwrap();
+                        if let Some(p) = prev {
+                            if p != dest_str {
+                                d.config.previous_wallpaper = Some(p.clone());
+                                d.config.wallpaper_history.retain(|x| x != &p);
+                                d.config.wallpaper_history.push(p);
+                            }
+                        }
+                        d.config.wallpaper_history.retain(|x| x != &dest_str);
+                        d.config.wallpaper_history.insert(0, dest_str);
+                        d.config.wallpaper_history.truncate(60);
+                        let _ = save_config(&d.config);
+                        d.theme = pal;
+                        d.status_note = "Applied — theme recolored".into();
+                    }
+                }
+                Err(e) => {
+                    st.data.lock().unwrap().status_note = format!("Failed: {e}");
+                }
+            }
+            st.notify_redraw();
+        });
+    }
+}
+
+pub fn format_compact_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        let v = n as f64 / 1_000_000.0;
+        if (v * 10.0).round() % 10.0 == 0.0 {
+            format!("{:.0}M", v)
+        } else {
+            format!("{:.1}M", v)
+        }
+    } else if n >= 1_000 {
+        format!("{}K", (n as f64 / 1_000.0).round() as u64)
+    } else {
+        n.to_string()
+    }
+}
+
+pub fn format_countdown(iso: Option<&str>) -> String {
+    let Some(s) = iso else {
+        return String::new();
+    };
+    let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) else {
+        return String::new();
+    };
+    let secs = (dt.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_seconds();
+    if secs <= 0 {
+        return "now".into();
+    }
+    let mins = (secs + 30) / 60;
+    let days = mins / 1440;
+    let hrs = (mins % 1440) / 60;
+    let m = mins % 60;
+    if days > 0 {
+        format!("{days}d {hrs}h")
+    } else if hrs > 0 {
+        format!("{hrs}h {m}m")
+    } else {
+        format!("{m}m")
+    }
+}
+
+pub fn format_reset_day_time(iso: Option<&str>) -> String {
+    let Some(s) = iso else {
+        return String::new();
+    };
+    let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) else {
+        return String::new();
+    };
+    dt.with_timezone(&chrono::Local)
+        .format("%a %l:%M %p")
+        .to_string()
+        .replace("  ", " ")
+}
+
+pub fn restore_taskbar_safe() {
+    taskbar::restore_windows_taskbar();
+}

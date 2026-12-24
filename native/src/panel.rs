@@ -1,0 +1,1346 @@
+use crate::models::ThemePalette;
+use crate::{media, search, system, win32};
+use crate::bar::BAR_HEIGHT;
+use crate::gfx::{Align, Color, GfxContext, HitRegion, LayeredSurface, Painter, Rect};
+use crate::state::{
+    format_compact_tokens, format_reset_day_time, ActiveTimer, AppState, PanelKind, MASCOT_IDLE,
+    MASCOT_IDLE_LIGHT,
+};
+use std::sync::Arc;
+use windows::Win32::Foundation::HWND;
+
+pub struct PanelView {
+    pub surface: LayeredSurface,
+    pub hits: Vec<HitRegion>,
+    pub kind: PanelKind,
+    pub anchor_cx: i32,
+    pub hover_id: Option<String>,
+    pub search_query: String,
+    pub search_selected: usize,
+    pub settings_tab: usize, // 0=General, 1=Quick, 2=Widgets, 3=About
+    pub anim_alpha: u8,
+    pub dragging_vol: bool,
+    pub dragging_bri: bool,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl PanelView {
+    pub fn new(gfx: &GfxContext) -> Result<Self, String> {
+        Ok(Self {
+            surface: LayeredSurface::new(gfx, 400, 480)?,
+            hits: Vec::new(),
+            kind: PanelKind::None,
+            anchor_cx: 960,
+            hover_id: None,
+            search_query: String::new(),
+            search_selected: 0,
+            settings_tab: 0,
+            anim_alpha: 255,
+            dragging_vol: false,
+            dragging_bri: false,
+            x: 0,
+            y: BAR_HEIGHT + 8,
+            w: 400,
+            h: 480,
+        })
+    }
+
+    pub fn panel_size(&self, state: &Arc<AppState>) -> (i32, i32) {
+        let d = state.data.lock().unwrap();
+        match self.kind {
+            PanelKind::None => (1, 1),
+            PanelKind::AiUsage => (392, 496),
+            PanelKind::Cpu => (400, 520),
+            PanelKind::Memory => (400, 492),
+            PanelKind::Network => (392, 412),
+            PanelKind::Gpu => (388, 308),
+            PanelKind::Temp => (372, 286),
+            PanelKind::Disk => (376, 200),
+            PanelKind::QuickControls => {
+                let c = &d.config;
+                let has_bat = d.controls.as_ref().and_then(|x| x.battery_percent).is_some();
+                let show_tiles = c.qc_show_wifi || c.qc_show_bluetooth;
+                let show_bri = c.qc_brightness_mode == "show"
+                    || (c.qc_brightness_mode == "auto" && system::controls::is_brightness_supported());
+                let show_bat = c.qc_battery_mode == "show"
+                    || (c.qc_battery_mode == "auto" && has_bat);
+                let rows = if c.qc_actions.is_empty() { 0 } else { (c.qc_actions.len() as i32 + 4) / 5 };
+                let mut h = 92;
+                if show_tiles { h += 116; }
+                if show_bri { h += 44; }
+                if c.qc_show_volume { h += 44; }
+                if show_bat { h += 68; }
+                if rows > 0 { h += rows * 72 + 12; }
+                (372, h.clamp(150, 620))
+            }
+            PanelKind::AudioOutputs => (372, 320),
+            PanelKind::Home => (400, 440),
+            PanelKind::Search => (520, 440),
+            PanelKind::Wallpaper => (560, 430),
+            PanelKind::Settings => (560, 490),
+            PanelKind::Calendar => (380, 380),
+            PanelKind::Alerts => (380, 380),
+        }
+    }
+
+    pub fn open(&mut self, kind: PanelKind, anchor_cx: i32, state: &Arc<AppState>) {
+        self.kind = kind.clone();
+        self.anchor_cx = anchor_cx;
+        self.anim_alpha = 255;
+        if kind == PanelKind::Search {
+            self.search_query.clear();
+            self.search_selected = 0;
+        }
+        if kind == PanelKind::QuickControls {
+            state.refresh_controls();
+        }
+        if kind == PanelKind::AiUsage {
+            state.refresh_ai_usage();
+        }
+        if kind == PanelKind::Wallpaper {
+            let tab = state.data.lock().unwrap().wallpaper_tab;
+            if tab == 0 {
+                state.load_wallhaven(String::new(), "Top".into());
+            } else {
+                state.load_wallpaper_history();
+            }
+        }
+    }
+
+    pub fn render(&mut self, hwnd: HWND, gfx: &mut GfxContext, state: &Arc<AppState>, sw: i32, sh: i32) {
+        if self.kind == PanelKind::None {
+            return;
+        }
+        let (pw, ph) = self.panel_size(state);
+        self.w = pw;
+        self.h = ph;
+        let bar_pos = state.data.lock().unwrap().config.bar_position.clone();
+        self.x = (self.anchor_cx - pw / 2).clamp(12, (sw - pw - 12).max(12));
+        self.y = if bar_pos == "bottom" {
+            sh - BAR_HEIGHT - ph - 8
+        } else {
+            BAR_HEIGHT + 8
+        };
+
+        let _ = self.surface.resize(pw, ph);
+        self.hits.clear();
+
+        let pal: ThemePalette = state.data.lock().unwrap().theme.clone();
+        let base = Color::from_hex(&pal.base, 0.96);
+        let accent = Color::from_hex(&pal.accent, 1.0);
+        let accent2 = Color::from_hex(&pal.accent2, 1.0);
+
+        self.surface.begin();
+        let rt = self.surface.rt.clone();
+        {
+            let mut p = Painter {
+                rt: &rt,
+                gfx,
+            };
+            p.glass_panel(Rect::new(0.0, 0.0, pw as f32, ph as f32), 22.0, base, accent, accent2);
+
+            match self.kind {
+                PanelKind::AiUsage => self.draw_ai_usage(&mut p, state, pw as f32, ph as f32),
+                PanelKind::Cpu => self.draw_cpu(&mut p, state, pw as f32, ph as f32),
+                PanelKind::Gpu => self.draw_gpu(&mut p, state, pw as f32, ph as f32),
+                PanelKind::Memory => self.draw_memory(&mut p, state, pw as f32, ph as f32),
+                PanelKind::Network => self.draw_network(&mut p, state, pw as f32, ph as f32),
+                PanelKind::Temp => self.draw_temp(&mut p, state, pw as f32, ph as f32),
+                PanelKind::Disk => self.draw_disk(&mut p, state, pw as f32, ph as f32),
+                PanelKind::QuickControls => self.draw_quick_controls(&mut p, state, pw as f32, ph as f32, accent),
+                PanelKind::AudioOutputs => self.draw_audio_outputs(&mut p, state, pw as f32, ph as f32, accent),
+                PanelKind::Home => self.draw_home(&mut p, state, pw as f32, ph as f32, accent),
+                PanelKind::Search => self.draw_search(&mut p, state, pw as f32, ph as f32, accent),
+                PanelKind::Wallpaper => self.draw_wallpaper(&mut p, state, pw as f32, ph as f32, accent),
+                PanelKind::Settings => self.draw_settings(&mut p, state, pw as f32, ph as f32, accent),
+                PanelKind::Calendar => self.draw_calendar(&mut p, state, pw as f32, ph as f32, accent),
+                PanelKind::Alerts => self.draw_alerts(&mut p, state, pw as f32, ph as f32),
+                PanelKind::None => {}
+            }
+        }
+        self.surface.end_and_present(hwnd, self.x, self.y, self.anim_alpha);
+    }
+
+    fn draw_ai_usage(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32) {
+        let ai = state.data.lock().unwrap().ai_usage.clone();
+        p.draw_text("Antigravity usage", Rect::new(18.0, 14.0, 160.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+        let src = ai.as_ref().map(|a| a.source.as_str()).unwrap_or("agy /usage");
+        p.fill_rounded(Rect::new(124.0, 14.0, 76.0, 20.0), 10.0, Color::rgba(255, 255, 255, 0.08));
+        p.draw_text(src, Rect::new(124.0, 14.0, 76.0, 20.0), 10.0, 500, Color::INK2, Align::Center, false);
+
+        // Refresh button
+        let ref_r = Rect::new(w - 42.0, 12.0, 26.0, 26.0);
+        p.fill_circle(ref_r.x + 13.0, ref_r.y + 13.0, 13.0, if self.hover_id.as_deref() == Some("ai:refresh") { Color::CARD_HOVER } else { Color::CARD });
+        p.draw_text("↻", ref_r, 13.0, 600, Color::WHITE, Align::Center, false);
+        self.hits.push(HitRegion { rect: ref_r, id: "ai:refresh".into(), tooltip: Some("Refresh".into()) });
+
+        // Hero app icon + name
+        let ir = Rect::new(18.0, 46.0, 44.0, 44.0);
+        p.fill_rounded(ir, 12.0, Color::rgba(255, 255, 255, 0.95));
+        if let Some(exe) = ai.as_ref().and_then(|a| a.app_exe_path.clone()) {
+            if let Some(url) = win32::icons::extract_app_icon_png(&exe) {
+                if let Some(bmp) = self.surface.get_or_load_data_url(&format!("p_ai:{exe}"), &url) {
+                    p.draw_bitmap(&bmp, Rect::new(ir.x + 7.0, ir.y + 7.0, 30.0, 30.0));
+                }
+            }
+        } else {
+            p.fill_circle(ir.x + 22.0, ir.y + 22.0, 10.0, Color::BLUE);
+        }
+        let app_name = ai.as_ref().map(|a| a.app_name.clone()).unwrap_or_else(|| "Antigravity".into());
+        p.draw_text(&app_name, Rect::new(74.0, 46.0, 170.0, 24.0), 18.0, 600, Color::WHITE, Align::Left, false);
+        if ai.as_ref().and_then(|a| a.active_ai_app.as_ref()).is_some() {
+            let nw = p.gfx.measure_text(&app_name, 18.0, 600);
+            let br = Rect::new(74.0 + nw + 10.0, 49.0, 40.0, 19.0);
+            p.fill_rounded(br, 6.0, Color::rgba(255, 255, 255, 0.13));
+            p.draw_text("Live", br, 10.5, 600, Color::WHITE, Align::Center, false);
+        }
+        p.draw_text(
+            &format!("Plan limits, as {app_name} last told us"),
+            Rect::new(74.0, 71.0, w - 92.0, 18.0),
+            11.0,
+            400,
+            Color::INK3,
+            Align::Left,
+            false,
+        );
+
+        let weekly = ai.as_ref().and_then(|a| a.buckets.iter().find(|b| b.label == "Weekly"));
+        let five_h = ai.as_ref().and_then(|a| a.buckets.iter().find(|b| b.label == "5h"));
+        let w_pct = weekly.map(|b| b.remaining_percent.round() as u32).unwrap_or(0);
+        let h_pct = five_h.map(|b| b.remaining_percent.round() as u32).unwrap_or(0);
+
+        // Concentric dual ring gauge
+        let cx = 68.0;
+        let cy = 158.0;
+        p.arc_ring(cx, cy, 43.0, w_pct as f32, 9.0, Color::rgba(255, 255, 255, 0.10), Color::BLUE);
+        p.arc_ring(cx, cy, 30.0, h_pct as f32, 9.0, Color::rgba(255, 255, 255, 0.08), Color::SKY);
+        p.draw_text(&format!("{h_pct}"), Rect::new(cx - 24.0, cy - 15.0, 48.0, 22.0), 18.0, 700, Color::WHITE, Align::Center, false);
+        p.draw_text("LEFT", Rect::new(cx - 24.0, cy + 6.0, 48.0, 12.0), 8.5, 600, Color::INK3, Align::Center, false);
+
+        // Legend breakdown right of ring
+        let lx = 132.0;
+        let w_reset = format_reset_day_time(weekly.and_then(|b| b.reset_time.as_deref()));
+        let h_reset = format_reset_day_time(five_h.and_then(|b| b.reset_time.as_deref()));
+        p.fill_circle(lx, 128.0, 4.0, Color::BLUE);
+        p.draw_text(&format!("Weekly  {w_pct}%"), Rect::new(lx + 11.0, 118.0, 100.0, 20.0), 12.0, 600, Color::WHITE, Align::Left, false);
+        if !w_reset.is_empty() {
+            p.draw_text(&format!("resets {w_reset}"), Rect::new(lx + 100.0, 118.0, w - lx - 118.0, 20.0), 10.5, 400, Color::INK3, Align::Right, false);
+        }
+
+        p.fill_circle(lx, 158.0, 4.0, Color::SKY);
+        p.draw_text(&format!("5-hour  {h_pct}%"), Rect::new(lx + 11.0, 148.0, 100.0, 20.0), 12.0, 600, Color::WHITE, Align::Left, false);
+        if !h_reset.is_empty() {
+            p.draw_text(&format!("resets {h_reset}"), Rect::new(lx + 100.0, 148.0, w - lx - 118.0, 20.0), 10.5, 400, Color::AMBER, Align::Right, false);
+        }
+
+        p.fill_circle(lx, 188.0, 4.0, Color::rgba(255, 255, 255, 0.28));
+        p.draw_text(&format!("Left  {w_pct}%"), Rect::new(lx + 11.0, 178.0, 100.0, 20.0), 12.0, 400, Color::INK2, Align::Left, false);
+        let daily_budget = if let Some(iso) = weekly.and_then(|b| b.reset_time.as_deref()) {
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(iso) {
+                let days = ((dt.with_timezone(&chrono::Utc) - chrono::Utc::now()).num_seconds() as f64 / 86400.0).max(0.2);
+                format!("about {}% a day", (w_pct as f64 / days).round() as u32)
+            } else { String::new() }
+        } else { String::new() };
+        p.draw_text(&daily_budget, Rect::new(lx + 100.0, 178.0, w - lx - 118.0, 20.0), 10.5, 400, Color::INK3, Align::Right, false);
+
+        // Today sessions + 2x2 real token grid
+        let sess = ai.as_ref().map(|a| a.sessions_today).unwrap_or(0);
+        let model = ai.as_ref().and_then(|a| a.model_name.clone()).unwrap_or_default();
+        let hdr = if model.is_empty() {
+            format!("Today · {sess} sessions")
+        } else {
+            format!("Today · {sess} sessions · {model}")
+        };
+        p.draw_text(&hdr, Rect::new(18.0, 224.0, w - 36.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+
+        let t_tot = ai.as_ref().map(|a| a.tokens_total).unwrap_or(0);
+        let t_in = ai.as_ref().map(|a| a.tokens_in).unwrap_or(0);
+        let t_ca = ai.as_ref().map(|a| a.tokens_cached).unwrap_or(0);
+        let t_out = ai.as_ref().map(|a| a.tokens_out).unwrap_or(0);
+        let cw = (w - 46.0) / 2.0;
+        let ch = 64.0;
+        for (idx, (val, lbl)) in [
+            (format_compact_tokens(t_tot), "Tokens"),
+            (format_compact_tokens(t_in), "In"),
+            (format_compact_tokens(t_ca), "Cached"),
+            (format_compact_tokens(t_out), "Out"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let col = (idx % 2) as f32;
+            let row = (idx / 2) as f32;
+            let r = Rect::new(18.0 + col * (cw + 10.0), 252.0 + row * (ch + 10.0), cw, ch);
+            p.fill_rounded(r, 14.0, Color::CARD);
+            p.stroke_rounded(r, 14.0, Color::rgba(255, 255, 255, 0.06), 1.0);
+            p.draw_text(val, Rect::new(r.x + 14.0, r.y + 12.0, r.w - 28.0, 24.0), 18.0, 600, Color::WHITE, Align::Left, false);
+            p.draw_text(lbl, Rect::new(r.x + 14.0, r.y + 38.0, r.w - 28.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+        }
+
+        // Segmented ratio bar
+        let sum = (t_ca + t_in + t_out).max(1) as f32;
+        let bx = 18.0;
+        let by = 406.0;
+        let bw = w - 36.0;
+        p.fill_rounded(Rect::new(bx, by, bw, 6.0), 3.0, Color::rgba(255, 255, 255, 0.08));
+        let w_ca = (t_ca as f32 / sum) * bw;
+        let w_in = (t_in as f32 / sum) * bw;
+        let w_out = (t_out as f32 / sum) * bw;
+        if w_ca > 1.0 { p.fill_rounded(Rect::new(bx, by, w_ca, 6.0), 3.0, Color::rgb(29, 84, 166)); }
+        if w_in > 1.0 { p.fill_rounded(Rect::new(bx + w_ca + 2.0, by, w_in.max(4.0), 6.0), 3.0, Color::BLUE); }
+        if w_out > 1.0 { p.fill_rounded(Rect::new(bx + w_ca + w_in + 4.0, by, w_out.max(4.0), 6.0), 3.0, Color::EMERALD); }
+
+        let upd = ai.as_ref().map(|a| a.updated_at.as_str()).unwrap_or("");
+        p.draw_text(
+            &format!("Real tokens logged locally today across your Antigravity sessions (cached, new in, and out). Updated {upd}."),
+            Rect::new(18.0, 424.0, w - 36.0, h - 434.0),
+            10.5,
+            400,
+            Color::INK3,
+            Align::Left,
+            true,
+        );
+    }
+
+    fn draw_cpu(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32) {
+        let Some(tel) = state.data.lock().unwrap().telemetry.clone() else {
+            p.draw_text("Reading processor…", Rect::new(20.0, 20.0, w - 40.0, 30.0), 12.5, 400, Color::INK2, Align::Left, false);
+            return;
+        };
+        let pct = tel.cpu_percent.round() as u32;
+        p.draw_text("Processor", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+        p.arc_ring(52.0, 74.0, 28.0, pct as f32, 6.0, Color::rgba(255, 255, 255, 0.10), Color::INDIGO);
+        p.draw_text(&format!("{pct}%"), Rect::new(24.0, 58.0, 56.0, 32.0), 15.0, 700, Color::WHITE, Align::Center, false);
+
+        // 16 vertical per-core bars
+        let bx = 98.0;
+        let bw = w - bx - 18.0;
+        let cores = &tel.cpu_per_core[..tel.cpu_per_core.len().min(16)];
+        let bar_gap = 3.0;
+        let count = cores.len().max(1);
+        let each = (bw - bar_gap * (count as f32 - 1.0)) / count as f32;
+        for (i, &c) in cores.iter().enumerate() {
+            let x = bx + i as f32 * (each + bar_gap);
+            p.fill_rounded(Rect::new(x, 46.0, each, 40.0), 2.5, Color::rgba(255, 255, 255, 0.08));
+            let fh = (40.0 * (c.clamp(8.0, 100.0) / 100.0)).max(3.0);
+            p.fill_rounded(Rect::new(x, 86.0 - fh, each, fh), 2.0, Color::INDIGO);
+        }
+        let ghz = if tel.cpu_mhz > 0 { format!("{:.2} GHz", tel.cpu_mhz as f32 / 1000.0) } else { String::new() };
+        p.draw_text(&format!("{} threads, {ghz}", tel.cpu_threads), Rect::new(bx, 90.0, bw, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+
+        p.draw_text(&tel.cpu_name, Rect::new(18.0, 120.0, w - 36.0, 22.0), 13.5, 600, Color::WHITE, Align::Left, false);
+        p.draw_text(&format!("{} cores, {} threads · {ghz}", tel.cpu_cores, tel.cpu_threads), Rect::new(18.0, 141.0, w - 36.0, 16.0), 11.0, 400, Color::INK3, Align::Left, false);
+
+        // Area chart
+        let cr = Rect::new(18.0, 166.0, w - 36.0, 56.0);
+        p.fill_rounded(cr, 12.0, Color::CARD);
+        p.area_chart(cr, &tel.cpu_history, 100.0, Color::INDIGO, Color::INDIGO.with_alpha(0.22), 1.8);
+
+        let up = tel.uptime_secs;
+        let up_s = if up >= 86400 {
+            format!("{}d {}h", up / 86400, (up % 86400) / 3600)
+        } else {
+            format!("{}h {}m", up / 3600, (up % 3600) / 60)
+        };
+        let cw = (w - 46.0) / 2.0;
+        for (idx, (val, lbl)) in [
+            (tel.process_count.to_string(), "Programs running"),
+            (up_s, "Running for"),
+            (tel.cpu_cores.to_string(), "Physical cores"),
+            (tel.cpu_threads.to_string(), "Threads"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let col = (idx % 2) as f32;
+            let row = (idx / 2) as f32;
+            let r = Rect::new(18.0 + col * (cw + 10.0), 234.0 + row * 58.0, cw, 48.0);
+            p.fill_rounded(r, 12.0, Color::CARD);
+            p.draw_text(val, Rect::new(r.x + 12.0, r.y + 6.0, r.w - 24.0, 20.0), 15.0, 600, Color::WHITE, Align::Left, false);
+            p.draw_text(lbl, Rect::new(r.x + 12.0, r.y + 26.0, r.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+        }
+
+        p.draw_text("Using the most", Rect::new(18.0, 354.0, w - 36.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+        for (i, app) in tel.top_cpu_apps.iter().take(5).enumerate() {
+            let y = 376.0 + i as f32 * 26.0;
+            let norm = (app.cpu_percent / tel.cpu_threads.max(1) as f32).clamp(0.0, 100.0);
+            p.draw_text(&app.name, Rect::new(18.0, y, w - 160.0, 20.0), 11.5, 500, Color::WHITE, Align::Left, false);
+            p.draw_text(&format!("{norm:.1}%"), Rect::new(w - 135.0, y, 48.0, 20.0), 11.0, 500, Color::INK2, Align::Right, false);
+            p.fill_rounded(Rect::new(w - 78.0, y + 7.0, 60.0, 6.0), 3.0, Color::rgba(255, 255, 255, 0.10));
+            p.fill_rounded(Rect::new(w - 78.0, y + 7.0, (60.0 * norm / 100.0).max(2.0), 6.0), 3.0, Color::INDIGO);
+        }
+    }
+
+    fn draw_gpu(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32) {
+        let Some(tel) = state.data.lock().unwrap().telemetry.clone() else { return; };
+        let pct = tel.gpu_percent.unwrap_or(0.0).round() as u32;
+        let tu = state.data.lock().unwrap().config.temperature_unit.clone();
+        p.draw_text("Graphics", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+        p.arc_ring(52.0, 78.0, 28.0, pct as f32, 6.0, Color::rgba(255, 255, 255, 0.10), Color::CYAN);
+        p.draw_text(&format!("{pct}%"), Rect::new(24.0, 62.0, 56.0, 32.0), 15.0, 700, Color::WHITE, Align::Center, false);
+
+        p.area_chart(Rect::new(98.0, 52.0, w - 116.0, 42.0), &tel.gpu_history, 100.0, Color::CYAN, Color::CYAN.with_alpha(0.18), 1.8);
+        let v_used = tel.gpu_vram_used_mb.unwrap_or(0) as f32 / 1024.0;
+        let v_tot = tel.gpu_vram_total_mb.unwrap_or(0) as f32 / 1024.0;
+        p.draw_text(&format!("{v_used:.1} GB of its own memory in use"), Rect::new(98.0, 98.0, w - 116.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+
+        p.draw_text(tel.gpu_name.as_deref().unwrap_or("Graphics adapter"), Rect::new(18.0, 134.0, w - 36.0, 22.0), 14.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text(&tel.display_info, Rect::new(18.0, 158.0, w - 36.0, 16.0), 11.0, 400, Color::INK3, Align::Left, false);
+
+        let cw = (w - 52.0) / 3.0;
+        let temp_s = tel.gpu_temp_c.map(|c| {
+            if tu == "F" { format!("{}°", (c * 1.8 + 32.0).round() as i32) } else { format!("{}°", c.round() as i32) }
+        }).unwrap_or_else(|| "—".into());
+        for (i, (val, lbl)) in [
+            (format!("{pct}%"), "Busy"),
+            (if v_tot > 0.0 { format!("{v_used:.1}/{v_tot:.1}G") } else { "—".into() }, "VRAM"),
+            (temp_s, "Temp"),
+        ].iter().enumerate() {
+            let r = Rect::new(18.0 + i as f32 * (cw + 8.0), 210.0, cw, 62.0);
+            p.fill_rounded(r, 14.0, Color::CARD);
+            p.draw_text(val, Rect::new(r.x + 12.0, r.y + 12.0, r.w - 24.0, 22.0), 14.5, 600, Color::WHITE, Align::Left, false);
+            p.draw_text(lbl, Rect::new(r.x + 12.0, r.y + 36.0, r.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+        }
+    }
+
+    fn draw_memory(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32) {
+        let Some(tel) = state.data.lock().unwrap().telemetry.clone() else { return; };
+        let pct = tel.memory_percent.round() as u32;
+        p.draw_text("Memory", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+
+        // 16-block LED matrix
+        let lit = ((pct as f32 / 100.0) * 16.0).round() as usize;
+        for i in 0..16 {
+            let col = (i % 8) as f32;
+            let row = (i / 8) as f32;
+            let c = if i < lit { Color::GOLD } else { Color::rgba(255, 255, 255, 0.12) };
+            p.fill_rounded(Rect::new(18.0 + col * 13.0, 46.0 + row * 19.0, 10.0, 15.0), 3.0, c);
+        }
+        p.draw_text(&format!("{pct}%"), Rect::new(136.0, 42.0, 120.0, 28.0), 26.0, 700, Color::WHITE, Align::Left, false);
+        p.draw_text(&format!("{:.1} GB of {:.1} GB", tel.memory_used_gb, tel.memory_total_gb), Rect::new(136.0, 72.0, 220.0, 16.0), 11.0, 400, Color::INK2, Align::Left, false);
+
+        // Bar
+        p.fill_rounded(Rect::new(18.0, 104.0, w - 36.0, 9.0), 4.5, Color::rgba(255, 255, 255, 0.10));
+        p.fill_rounded(Rect::new(18.0, 104.0, (w - 36.0) * (pct.min(100) as f32 / 100.0), 9.0), 4.5, Color::GOLD);
+        p.draw_text(&format!("In use  {:.1} GB        Free  {:.1} GB", tel.memory_used_gb, tel.memory_free_gb), Rect::new(18.0, 118.0, w - 36.0, 18.0), 10.5, 500, Color::INK2, Align::Left, false);
+
+        let cw = (w - 46.0) / 2.0;
+        let r1 = Rect::new(18.0, 148.0, cw, 52.0);
+        p.fill_rounded(r1, 12.0, Color::CARD);
+        p.draw_text(&format!("{:.1} of {:.1} GB", tel.memory_swap_used_gb, tel.memory_swap_total_gb), Rect::new(r1.x + 12.0, r1.y + 8.0, r1.w - 24.0, 20.0), 14.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Page file used", Rect::new(r1.x + 12.0, r1.y + 28.0, r1.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+
+        let r2 = Rect::new(28.0 + cw, 148.0, cw, 52.0);
+        p.fill_rounded(r2, 12.0, Color::CARD);
+        p.draw_text(&format!("{:.1} GB", tel.memory_free_gb), Rect::new(r2.x + 12.0, r2.y + 8.0, r2.w - 24.0, 20.0), 14.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Available now", Rect::new(r2.x + 12.0, r2.y + 28.0, r2.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+
+        if !tel.ram_info.is_empty() {
+            p.draw_text(&tel.ram_info, Rect::new(18.0, 210.0, w - 36.0, 18.0), 11.0, 400, Color::INK3, Align::Left, false);
+        }
+
+        p.draw_text("Using the most", Rect::new(18.0, 240.0, w - 36.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+        let max_mb = tel.top_memory_apps.iter().map(|a| a.memory_mb).fold(1.0_f32, f32::max);
+        for (i, app) in tel.top_memory_apps.iter().take(5).enumerate() {
+            let y = 264.0 + i as f32 * 30.0;
+            let sz = if app.memory_mb >= 1024.0 {
+                format!("{:.1} GB", app.memory_mb / 1024.0)
+            } else {
+                format!("{} MB", app.memory_mb.round() as u32)
+            };
+            p.draw_text(&app.name, Rect::new(18.0, y, w - 165.0, 22.0), 11.5, 500, Color::WHITE, Align::Left, false);
+            p.draw_text(&sz, Rect::new(w - 142.0, y, 56.0, 22.0), 11.0, 500, Color::INK2, Align::Right, false);
+            p.fill_rounded(Rect::new(w - 78.0, y + 8.0, 60.0, 6.0), 3.0, Color::rgba(255, 255, 255, 0.10));
+            p.fill_rounded(Rect::new(w - 78.0, y + 8.0, (60.0 * (app.memory_mb / max_mb)).max(3.0), 6.0), 3.0, Color::GOLD);
+        }
+    }
+
+    fn draw_network(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32) {
+        let Some(tel) = state.data.lock().unwrap().telemetry.clone() else { return; };
+        p.draw_text("Network", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+        let fmt = |kb: f64| if kb >= 1024.0 { format!("{:.1} MB/s", kb / 1024.0) } else { format!("{:.1} KB/s", kb) };
+        p.draw_text(&format!("↓ {}", fmt(tel.net_rx_kbps)), Rect::new(18.0, 48.0, 100.0, 22.0), 12.0, 600, Color::rgb(94, 168, 255), Align::Left, false);
+        p.draw_text(&format!("↑ {}", fmt(tel.net_tx_kbps)), Rect::new(18.0, 76.0, 100.0, 22.0), 12.0, 500, Color::INK2, Align::Left, false);
+
+        // Dual bar charts
+        let bx = 122.0;
+        let bw = w - bx - 18.0;
+        let max_rx = tel.net_rx_history.iter().copied().fold(10.0, f64::max);
+        let max_tx = tel.net_tx_history.iter().copied().fold(10.0, f64::max);
+        let n = 18;
+        let each = (bw - (n - 1) as f32 * 2.0) / n as f32;
+        for i in 0..n {
+            let rv = *tel.net_rx_history.get(i).unwrap_or(&0.0);
+            let tv = *tel.net_tx_history.get(i).unwrap_or(&0.0);
+            let x = bx + i as f32 * (each + 2.0);
+            let rh = (22.0 * (rv / max_rx) as f32).max(3.0);
+            let th = (22.0 * (tv / max_tx) as f32).max(3.0);
+            p.fill_rounded(Rect::new(x, 70.0 - rh, each, rh), 2.0, Color::rgb(94, 168, 255));
+            p.fill_rounded(Rect::new(x, 98.0 - th, each, th), 2.0, Color::rgba(255, 255, 255, 0.35));
+        }
+
+        p.draw_text(if tel.net_adapter.is_empty() { "Connected" } else { &tel.net_adapter }, Rect::new(18.0, 124.0, w - 36.0, 22.0), 14.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Live adapter telemetry", Rect::new(18.0, 146.0, w - 36.0, 16.0), 11.0, 400, Color::INK3, Align::Left, false);
+
+        let cw = (w - 46.0) / 2.0;
+        let r1 = Rect::new(18.0, 178.0, cw, 54.0);
+        p.fill_rounded(r1, 12.0, Color::CARD);
+        p.draw_text(&format!("{:.2} GB", tel.net_total_rx_gb), Rect::new(r1.x + 12.0, r1.y + 8.0, r1.w - 24.0, 20.0), 15.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Received since start", Rect::new(r1.x + 12.0, r1.y + 30.0, r1.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+
+        let r2 = Rect::new(28.0 + cw, 178.0, cw, 54.0);
+        p.fill_rounded(r2, 12.0, Color::CARD);
+        p.draw_text(&format!("{:.2} GB", tel.net_total_tx_gb), Rect::new(r2.x + 12.0, r2.y + 8.0, r2.w - 24.0, 20.0), 15.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Sent since start", Rect::new(r2.x + 12.0, r2.y + 30.0, r2.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+
+        for (i, (k, v)) in [
+            ("This PC's address", if tel.net_ip.is_empty() { "—" } else { &tel.net_ip }),
+            ("The router", if tel.net_gateway.is_empty() { "—" } else { &tel.net_gateway }),
+            ("Name servers", if tel.net_dns.is_empty() { "—" } else { &tel.net_dns }),
+        ].iter().enumerate() {
+            let y = 250.0 + i as f32 * 26.0;
+            p.draw_text(k, Rect::new(18.0, y, 160.0, 20.0), 11.5, 400, Color::INK3, Align::Left, false);
+            p.draw_text(v, Rect::new(180.0, y, w - 198.0, 20.0), 11.5, 500, Color::WHITE, Align::Right, false);
+        }
+
+        let br = Rect::new(18.0, h - 50.0, 170.0, 32.0);
+        p.fill_rounded(br, 16.0, if self.hover_id.as_deref() == Some("act:wifi_settings") { Color::CARD_HOVER } else { Color::CARD });
+        p.draw_text("Open Network settings", br, 11.5, 500, Color::WHITE, Align::Center, false);
+        self.hits.push(HitRegion { rect: br, id: "act:wifi_settings".into(), tooltip: None });
+    }
+
+    fn draw_temp(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32) {
+        let (tel, tu) = {
+            let d = state.data.lock().unwrap();
+            (d.telemetry.clone(), d.config.temperature_unit.clone())
+        };
+        let temps = tel.map(|t| t.temps).unwrap_or_default();
+        let warmest = temps.iter().map(|t| t.celsius).reduce(f32::max);
+        let fmt = |c: f32| if tu == "F" { format!("{}°", (c * 1.8 + 32.0).round() as i32) } else { format!("{}°", c.round() as i32) };
+        let pct = warmest.map(|c| ((c - 20.0) / 80.0 * 100.0).clamp(10.0, 100.0)).unwrap_or(0.0);
+
+        p.draw_text("Temperature", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+        p.arc_ring(52.0, 82.0, 28.0, pct, 6.0, Color::rgba(255, 255, 255, 0.10), Color::GOLD);
+        p.draw_text(&warmest.map(fmt).unwrap_or_else(|| "—".into()), Rect::new(24.0, 66.0, 56.0, 32.0), 15.0, 700, Color::WHITE, Align::Center, false);
+        p.draw_text(if warmest.is_some() { "At its warmest" } else { "No sensor exposed" }, Rect::new(98.0, 62.0, w - 116.0, 22.0), 14.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text(&format!("of {} measured", temps.len()), Rect::new(98.0, 84.0, w - 116.0, 18.0), 11.0, 400, Color::INK3, Align::Left, false);
+
+        for (i, t) in temps.iter().enumerate() {
+            let y = 136.0 + i as f32 * 40.0;
+            p.draw_text(&t.label, Rect::new(18.0, y, w - 90.0, 18.0), 12.0, 400, Color::INK2, Align::Left, false);
+            p.draw_text(&fmt(t.celsius), Rect::new(w - 72.0, y, 54.0, 18.0), 12.0, 600, Color::WHITE, Align::Right, false);
+            let fp = ((t.celsius - 20.0) / 80.0 * 100.0).clamp(8.0, 100.0);
+            let bc = if t.celsius >= 80.0 { Color::ROSE } else if t.celsius >= 65.0 { Color::AMBER } else { Color::GOLD };
+            p.fill_rounded(Rect::new(18.0, y + 22.0, w - 36.0, 6.0), 3.0, Color::rgba(255, 255, 255, 0.10));
+            p.fill_rounded(Rect::new(18.0, y + 22.0, (w - 36.0) * fp / 100.0, 6.0), 3.0, bc);
+        }
+
+        p.draw_text("Live readings reported by your PC hardware.", Rect::new(18.0, h - 42.0, w - 36.0, 28.0), 10.5, 400, Color::INK3, Align::Left, true);
+    }
+
+    fn draw_disk(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32) {
+        let Some(tel) = state.data.lock().unwrap().telemetry.clone() else { return; };
+        p.draw_text("Storage", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+        p.draw_text("Local Drives", Rect::new(18.0, 50.0, 160.0, 22.0), 13.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text(&format!("{:.0} GB free", tel.disk_free_gb), Rect::new(w - 140.0, 50.0, 122.0, 22.0), 14.0, 600, Color::WHITE, Align::Right, false);
+        p.fill_rounded(Rect::new(18.0, 84.0, w - 36.0, 8.0), 4.0, Color::rgba(255, 255, 255, 0.10));
+        p.fill_rounded(Rect::new(18.0, 84.0, (w - 36.0) * (tel.disk_percent.clamp(0.0, 100.0) / 100.0), 8.0), 4.0, Color::ORANGE);
+        p.draw_text(&format!("{:.0} GB used of {:.0} GB, {}% full", tel.disk_used_gb, tel.disk_total_gb, tel.disk_percent.round() as u32), Rect::new(18.0, 102.0, w - 36.0, 18.0), 11.0, 400, Color::INK3, Align::Left, false);
+        let br = Rect::new(18.0, h - 48.0, 162.0, 32.0);
+        p.fill_rounded(br, 16.0, Color::CARD);
+        p.draw_text("Open Storage settings", br, 11.5, 500, Color::WHITE, Align::Center, false);
+        self.hits.push(HitRegion { rect: br, id: "act:storage".into(), tooltip: None });
+    }
+
+    fn draw_quick_controls(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32, accent: Color) {
+        let (cfg, ctrl) = {
+            let d = state.data.lock().unwrap();
+            (d.config.clone(), d.controls.clone())
+        };
+        let now = chrono::Local::now();
+        // Header
+        p.fill_circle(36.0, 36.0, 18.0, accent);
+        if let Some(bmp) = self.surface.get_or_load_bytes("m:idle_light", MASCOT_IDLE_LIGHT) {
+            p.draw_bitmap(&bmp, Rect::new(23.0, 28.0, 26.0, 16.0));
+        }
+        p.draw_text(&cfg.user_name, Rect::new(64.0, 18.0, 180.0, 20.0), 14.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text(&now.format("%A, %B %e").to_string().replace("  ", " "), Rect::new(64.0, 38.0, 180.0, 16.0), 11.0, 400, Color::INK2, Align::Left, false);
+
+        let dark_r = Rect::new(w - 88.0, 20.0, 32.0, 32.0);
+        p.fill_circle(dark_r.x + 16.0, dark_r.y + 16.0, 16.0, Color::CARD_HOVER);
+        p.draw_text(if ctrl.as_ref().map(|c| c.dark_mode).unwrap_or(true) { "☾" } else { "☀" }, dark_r, 13.0, 600, Color::WHITE, Align::Center, false);
+        self.hits.push(HitRegion { rect: dark_r, id: "qc:dark".into(), tooltip: Some("Theme".into()) });
+
+        let set_r = Rect::new(w - 48.0, 20.0, 32.0, 32.0);
+        p.fill_circle(set_r.x + 16.0, set_r.y + 16.0, 16.0, Color::CARD_HOVER);
+        p.icon_gear(set_r.x + 16.0, set_r.y + 16.0, 15.0, Color::WHITE);
+        self.hits.push(HitRegion { rect: set_r, id: "open:settings".into(), tooltip: Some("Settings".into()) });
+
+        let mut cy = 72.0;
+        let show_wifi = cfg.qc_show_wifi;
+        let show_bt = cfg.qc_show_bluetooth;
+        if show_wifi || show_bt {
+            let cols = if show_wifi && show_bt { 2.0 } else { 1.0 };
+            let tw = (w - 32.0 - if cols == 2.0 { 10.0 } else { 0.0 }) / cols;
+            let mut tx = 16.0;
+            if show_wifi {
+                let on = ctrl.as_ref().map(|c| c.wifi_enabled).unwrap_or(false);
+                let r = Rect::new(tx, cy, tw, 102.0);
+                p.fill_rounded(r, 20.0, if on { accent } else { Color::CARD });
+                let ic = Rect::new(r.x + 14.0, r.y + 14.0, 32.0, 32.0);
+                p.fill_circle(ic.x + 16.0, ic.y + 16.0, 16.0, if on { Color::rgba(0, 0, 0, 0.82) } else { Color::rgba(255, 255, 255, 0.12) });
+                p.icon_wifi(ic.x + 16.0, ic.y + 16.0, 15.0, if on { accent } else { Color::WHITE });
+                let chev = Rect::new(r.x + r.w - 34.0, r.y + 14.0, 22.0, 22.0);
+                p.icon_chevron_right(chev.x + 11.0, chev.y + 11.0, 13.0, if on { Color::rgba(0, 0, 0, 0.65) } else { Color::INK3 });
+                let txt_c = if on { Color::rgb(17, 18, 22) } else { Color::WHITE };
+                p.draw_text("Wi-Fi", Rect::new(r.x + 14.0, r.y + 58.0, r.w - 28.0, 20.0), 13.5, 600, txt_c, Align::Left, false);
+                p.draw_text(if ctrl.is_none() { "Checking…" } else if on { "On" } else { "Off" }, Rect::new(r.x + 14.0, r.y + 76.0, r.w - 28.0, 16.0), 11.0, 400, txt_c.with_alpha(0.75), Align::Left, false);
+                self.hits.push(HitRegion { rect: r, id: "qc:wifi".into(), tooltip: Some("Toggle Wi-Fi".into()) });
+                self.hits.push(HitRegion { rect: chev, id: "act:wifi_settings".into(), tooltip: Some("Wi-Fi networks".into()) });
+                tx += tw + 10.0;
+            }
+            if show_bt {
+                let on = ctrl.as_ref().map(|c| c.bluetooth_enabled).unwrap_or(false);
+                let r = Rect::new(tx, cy, tw, 102.0);
+                p.fill_rounded(r, 20.0, if on { accent } else { Color::CARD });
+                let ic = Rect::new(r.x + 14.0, r.y + 14.0, 32.0, 32.0);
+                p.fill_circle(ic.x + 16.0, ic.y + 16.0, 16.0, if on { Color::rgba(0, 0, 0, 0.82) } else { Color::rgba(255, 255, 255, 0.12) });
+                p.icon_bt(ic.x + 16.0, ic.y + 16.0, 15.0, if on { accent } else { Color::WHITE });
+                let chev = Rect::new(r.x + r.w - 34.0, r.y + 14.0, 22.0, 22.0);
+                p.icon_chevron_right(chev.x + 11.0, chev.y + 11.0, 13.0, if on { Color::rgba(0, 0, 0, 0.65) } else { Color::INK3 });
+                let txt_c = if on { Color::rgb(17, 18, 22) } else { Color::WHITE };
+                p.draw_text("Bluetooth", Rect::new(r.x + 14.0, r.y + 58.0, r.w - 28.0, 20.0), 13.5, 600, txt_c, Align::Left, false);
+                p.draw_text(if ctrl.is_none() { "Checking…" } else if on { "On" } else { "Off" }, Rect::new(r.x + 14.0, r.y + 76.0, r.w - 28.0, 16.0), 11.0, 400, txt_c.with_alpha(0.75), Align::Left, false);
+                self.hits.push(HitRegion { rect: r, id: "qc:bt".into(), tooltip: Some("Toggle Bluetooth".into()) });
+                self.hits.push(HitRegion { rect: chev, id: "act:bt_settings".into(), tooltip: Some("Bluetooth devices".into()) });
+            }
+            cy += 116.0;
+        }
+
+        // Brightness slider (auto-hidden when unsupported!)
+        let show_bri = cfg.qc_brightness_mode == "show"
+            || (cfg.qc_brightness_mode == "auto" && system::controls::is_brightness_supported());
+        if show_bri {
+            let bv = ctrl.as_ref().and_then(|c| c.brightness).unwrap_or(70);
+            let br = Rect::new(16.0, cy, w - 72.0, 36.0);
+            p.fill_rounded(br, 14.0, Color::rgba(255, 255, 255, 0.10));
+            p.fill_rounded(Rect::new(br.x, br.y, (br.w * bv as f32 / 100.0).max(20.0), br.h), 14.0, Color::rgb(183, 243, 107));
+            p.draw_text("☀", Rect::new(br.x + 10.0, br.y, 20.0, br.h), 13.0, 600, Color::rgb(24, 24, 27), Align::Left, false);
+            p.draw_text(&format!("{bv}"), Rect::new(w - 50.0, cy, 34.0, 36.0), 12.5, 600, Color::INK2, Align::Right, false);
+            self.hits.push(HitRegion { rect: br, id: "qc:bri".into(), tooltip: None });
+            cy += 44.0;
+        }
+
+        // Volume slider
+        if cfg.qc_show_volume {
+            let vv = if ctrl.as_ref().map(|c| c.muted).unwrap_or(false) { 0 } else { ctrl.as_ref().map(|c| c.volume).unwrap_or(50) };
+            let vr = Rect::new(16.0, cy, w - 72.0, 36.0);
+            p.fill_rounded(vr, 14.0, Color::rgba(255, 255, 255, 0.10));
+            p.fill_rounded(Rect::new(vr.x, vr.y, (vr.w * vv as f32 / 100.0).max(20.0), vr.h), 14.0, Color::rgb(245, 241, 230));
+            p.draw_text(if vv == 0 { "🔇" } else { "🔊" }, Rect::new(vr.x + 10.0, vr.y, 24.0, vr.h), 12.5, 600, Color::rgb(24, 24, 27), Align::Left, false);
+            p.draw_text(&format!("{vv}"), Rect::new(w - 50.0, cy, 34.0, 36.0), 12.5, 600, Color::INK2, Align::Right, false);
+            self.hits.push(HitRegion { rect: vr, id: "qc:vol".into(), tooltip: None });
+            cy += 44.0;
+        }
+
+        // Battery card (auto-hidden on desktop!)
+        let bat = ctrl.as_ref().and_then(|c| c.battery_percent);
+        if (cfg.qc_battery_mode == "auto" && bat.is_some()) || cfg.qc_battery_mode == "show" {
+            let bp = bat.unwrap_or(100);
+            let r = Rect::new(16.0, cy, w - 32.0, 56.0);
+            p.fill_rounded(r, 16.0, Color::CARD);
+            p.draw_text(&format!("{bp}%"), Rect::new(r.x + 14.0, r.y + 8.0, 80.0, 24.0), 18.0, 600, Color::WHITE, Align::Left, false);
+            p.fill_rounded(Rect::new(r.x + 92.0, r.y + 24.0, r.w - 110.0, 8.0), 4.0, Color::rgba(255, 255, 255, 0.12));
+            p.fill_rounded(Rect::new(r.x + 92.0, r.y + 24.0, (r.w - 110.0) * (bp as f32 / 100.0), 8.0), 4.0, Color::WHITE);
+            cy += 68.0;
+        }
+
+        // Customizable bottom action buttons
+        if !cfg.qc_actions.is_empty() {
+            let gap = 8.0;
+            let bw = (w - 32.0 - gap * 4.0) / 5.0;
+            for (i, id) in cfg.qc_actions.iter().enumerate() {
+                let col = (i % 5) as f32;
+                let row = (i / 5) as f32;
+                let r = Rect::new(16.0 + col * (bw + gap), cy + row * 70.0, bw, 60.0);
+                let (lbl, active) = match id.as_str() {
+                    "mic" => ("Mic", ctrl.as_ref().map(|c| c.mic_muted).unwrap_or(false)),
+                    "snip" => ("Snip", false),
+                    "night" => ("Night", ctrl.as_ref().map(|c| c.night_light).unwrap_or(false)),
+                    "output" => ("Output", false),
+                    "lock" => ("Lock", false),
+                    "awake" => ("Awake", ctrl.as_ref().map(|c| c.keep_awake).unwrap_or(false)),
+                    "dnd" => ("DND", ctrl.as_ref().map(|c| c.dnd).unwrap_or(false)),
+                    "sleep" => ("Sleep", false),
+                    _ => continue,
+                };
+                p.fill_rounded(r, 16.0, if active { accent.with_alpha(0.30) } else { Color::CARD });
+                p.stroke_rounded(r, 16.0, if active { accent.with_alpha(0.6) } else { Color::rgba(255, 255, 255, 0.06) }, 1.0);
+                p.draw_text(lbl, Rect::new(r.x, r.y + 34.0, r.w, 18.0), 10.5, 500, if active { Color::WHITE } else { Color::INK2 }, Align::Center, false);
+                let sym = match id.as_str() {
+                    "mic" => "🎙",
+                    "snip" => "✂",
+                    "night" => "☾",
+                    "output" => "🎧",
+                    "lock" => "🔒",
+                    "awake" => "☕",
+                    "dnd" => "🔕",
+                    "sleep" => "⏻",
+                    _ => "•",
+                };
+                p.draw_text(sym, Rect::new(r.x, r.y + 8.0, r.w, 24.0), 14.0, 500, Color::WHITE, Align::Center, false);
+                self.hits.push(HitRegion { rect: r, id: format!("qca:{id}"), tooltip: Some(lbl.into()) });
+            }
+        }
+    }
+
+    fn draw_audio_outputs(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32, accent: Color) {
+        let outs = state.data.lock().unwrap().audio_outputs.clone();
+        let back_r = Rect::new(16.0, 14.0, 28.0, 28.0);
+        p.fill_circle(back_r.x + 14.0, back_r.y + 14.0, 14.0, Color::CARD_HOVER);
+        p.draw_text("‹", back_r, 16.0, 600, Color::WHITE, Align::Center, false);
+        self.hits.push(HitRegion { rect: back_r, id: "open:quick".into(), tooltip: Some("Back".into()) });
+        p.draw_text("Audio output", Rect::new(54.0, 14.0, w - 70.0, 20.0), 14.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Switch default playback device", Rect::new(54.0, 32.0, w - 70.0, 14.0), 10.5, 400, Color::INK3, Align::Left, false);
+
+        for (i, dev) in outs.iter().enumerate() {
+            let r = Rect::new(16.0, 60.0 + i as f32 * 52.0, w - 32.0, 44.0);
+            p.fill_rounded(r, 13.0, if dev.is_default { accent.with_alpha(0.24) } else { Color::CARD });
+            p.stroke_rounded(r, 13.0, if dev.is_default { accent.with_alpha(0.55) } else { Color::rgba(255, 255, 255, 0.06) }, 1.0);
+            p.draw_text(&dev.name, Rect::new(r.x + 14.0, r.y, r.w - 44.0, r.h), 12.0, 500, Color::WHITE, Align::Left, false);
+            if dev.is_default {
+                p.draw_text("✓", Rect::new(r.x + r.w - 30.0, r.y, 20.0, r.h), 13.0, 700, Color::WHITE, Align::Center, false);
+            }
+            self.hits.push(HitRegion { rect: r, id: format!("out:{}", dev.id), tooltip: None });
+        }
+    }
+
+    fn draw_home(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32, accent: Color) {
+        let (cfg, media, weather, timer) = {
+            let d = state.data.lock().unwrap();
+            (d.config.clone(), d.media.clone(), d.weather.clone(), d.timer.clone())
+        };
+        let now = chrono::Local::now();
+        let hr = chrono::Timelike::hour(&now);
+        let greet = if hr < 12 { "Good morning" } else if hr < 18 { "Good afternoon" } else { "Good evening" };
+        p.draw_text(&format!("{greet}, {}", cfg.user_name), Rect::new(18.0, 16.0, 260.0, 26.0), 17.0, 600, Color::WHITE, Align::Left, false);
+        if cfg.mascot_enabled {
+            if let Some(bmp) = self.surface.get_or_load_bytes("m:idle", MASCOT_IDLE) {
+                p.draw_bitmap(&bmp, Rect::new(w - 110.0, 20.0, 28.0, 18.0));
+            }
+        }
+        let set_r = Rect::new(w - 44.0, 16.0, 28.0, 28.0);
+        p.fill_circle(set_r.x + 14.0, set_r.y + 14.0, 14.0, Color::CARD);
+        p.icon_gear(set_r.x + 14.0, set_r.y + 14.0, 14.0, Color::INK2);
+        self.hits.push(HitRegion { rect: set_r, id: "open:settings".into(), tooltip: Some("Settings".into()) });
+        p.draw_text(&now.format("%a, %b %e").to_string().replace("  ", " "), Rect::new(18.0, 42.0, 260.0, 16.0), 11.5, 400, Color::INK3, Align::Left, false);
+
+        // Hero card: Media or Weather
+        let hero = Rect::new(16.0, 72.0, w - 32.0, 86.0);
+        p.fill_rounded(hero, 16.0, Color::CARD);
+        if let Some(ref m) = media.filter(|x| x.active) {
+            if let Some(ref cov) = m.cover_data_url {
+                if let Some(bmp) = self.surface.get_or_load_data_url(&format!("cov:{}", m.title), cov) {
+                    p.draw_bitmap_rounded(&bmp, Rect::new(hero.x + 12.0, hero.y + 16.0, 52.0, 52.0), 10.0);
+                }
+            }
+            p.draw_text(&m.title, Rect::new(hero.x + 76.0, hero.y + 16.0, hero.w - 190.0, 22.0), 13.0, 600, Color::WHITE, Align::Left, false);
+            p.draw_text(&m.artist, Rect::new(hero.x + 76.0, hero.y + 38.0, hero.w - 190.0, 18.0), 11.5, 400, Color::INK2, Align::Left, false);
+            let pr = Rect::new(hero.x + hero.w - 50.0, hero.y + 27.0, 34.0, 34.0);
+            p.fill_circle(pr.x + 17.0, pr.y + 17.0, 17.0, Color::WHITE);
+            if m.playing { p.icon_pause(pr.x + 17.0, pr.y + 17.0, 13.0, Color::rgb(17, 18, 22)); } else { p.icon_play(pr.x + 17.0, pr.y + 17.0, 13.0, Color::rgb(17, 18, 22)); }
+            self.hits.push(HitRegion { rect: pr, id: "med:toggle".into(), tooltip: None });
+        } else if let Some(ref wt) = weather {
+            let temp = if cfg.temperature_unit == "F" { format!("{}°", wt.temp_f) } else { format!("{}°", wt.temp_c) };
+            p.draw_text(&temp, Rect::new(hero.x + 18.0, hero.y + 16.0, 80.0, 36.0), 28.0, 600, Color::WHITE, Align::Left, false);
+            p.draw_text(&wt.condition, Rect::new(hero.x + 90.0, hero.y + 24.0, 180.0, 20.0), 12.5, 500, Color::INK2, Align::Left, false);
+            p.draw_text(&wt.city, Rect::new(hero.x + 18.0, hero.y + 56.0, 200.0, 18.0), 11.0, 400, Color::INK3, Align::Left, false);
+        } else {
+            p.draw_text("Clear schedule ahead", Rect::new(hero.x + 18.0, hero.y + 30.0, 260.0, 24.0), 13.0, 500, Color::INK2, Align::Left, false);
+        }
+
+        // Timer / Focus row
+        if let Some(ref tm) = timer {
+            let r = Rect::new(16.0, 170.0, w - 32.0, 64.0);
+            p.fill_rounded(r, 14.0, Color::CARD);
+            let m = tm.remaining_secs / 60;
+            let s = tm.remaining_secs % 60;
+            p.draw_text(&format!("{}   {m:02}:{s:02}", tm.label), Rect::new(r.x + 14.0, r.y + 10.0, 200.0, 26.0), 15.0, 600, Color::AMBER, Align::Left, false);
+            let pr = Rect::new(r.x + r.w - 76.0, r.y + 12.0, 30.0, 30.0);
+            p.fill_circle(pr.x + 15.0, pr.y + 15.0, 15.0, Color::CARD_HOVER);
+            if tm.running { p.icon_pause(pr.x + 15.0, pr.y + 15.0, 11.0, Color::WHITE); } else { p.icon_play(pr.x + 15.0, pr.y + 15.0, 11.0, Color::WHITE); }
+            self.hits.push(HitRegion { rect: pr, id: "t:toggle".into(), tooltip: None });
+            let xr = Rect::new(r.x + r.w - 40.0, r.y + 12.0, 30.0, 30.0);
+            p.fill_circle(xr.x + 15.0, xr.y + 15.0, 15.0, Color::rgba(244, 63, 94, 0.25));
+            p.icon_close(xr.x + 15.0, xr.y + 15.0, 10.0, Color::ROSE);
+            self.hits.push(HitRegion { rect: xr, id: "t:stop".into(), tooltip: None });
+            let pct = if tm.total_secs > 0 { tm.remaining_secs as f32 / tm.total_secs as f32 } else { 0.0 };
+            p.fill_rounded(Rect::new(r.x + 14.0, r.y + 46.0, r.w - 28.0, 6.0), 3.0, Color::rgba(255, 255, 255, 0.1));
+            p.fill_rounded(Rect::new(r.x + 14.0, r.y + 46.0, (r.w - 28.0) * pct, 6.0), 3.0, Color::AMBER);
+        } else {
+            let cw = (w - 42.0) / 2.0;
+            let t1 = Rect::new(16.0, 170.0, cw, 62.0);
+            p.fill_rounded(t1, 14.0, Color::CARD);
+            p.draw_text("Timer", Rect::new(t1.x + 14.0, t1.y + 12.0, cw - 28.0, 16.0), 11.0, 400, Color::INK2, Align::Left, false);
+            p.draw_text("Start 10 min", Rect::new(t1.x + 14.0, t1.y + 30.0, cw - 28.0, 22.0), 13.5, 600, Color::WHITE, Align::Left, false);
+            self.hits.push(HitRegion { rect: t1, id: "tm:10".into(), tooltip: None });
+
+            let t2 = Rect::new(26.0 + cw, 170.0, cw, 62.0);
+            p.fill_rounded(t2, 14.0, Color::CARD);
+            p.draw_text("Focus", Rect::new(t2.x + 14.0, t2.y + 12.0, cw - 28.0, 16.0), 11.0, 400, Color::INK2, Align::Left, false);
+            p.draw_text("Start 25 min", Rect::new(t2.x + 14.0, t2.y + 30.0, cw - 28.0, 22.0), 13.5, 600, Color::WHITE, Align::Left, false);
+            self.hits.push(HitRegion { rect: t2, id: "tm:25".into(), tooltip: None });
+        }
+
+        // Quick jump buttons
+        let row_y = 248.0;
+        let qbw = (w - 48.0) / 3.0;
+        for (i, (lbl, target)) in [("Search", "open:search"), ("Wallpaper", "open:wallpaper"), ("Controls", "open:quick")].iter().enumerate() {
+            let r = Rect::new(16.0 + i as f32 * (qbw + 8.0), row_y, qbw, 42.0);
+            p.fill_rounded(r, 12.0, Color::CARD);
+            p.draw_text(lbl, r, 12.0, 500, Color::WHITE, Align::Center, false);
+            self.hits.push(HitRegion { rect: r, id: target.to_string(), tooltip: None });
+        }
+
+        // Window snap layouts
+        let lr = Rect::new(16.0, 304.0, w - 32.0, 44.0);
+        p.fill_rounded(lr, 14.0, Color::CARD);
+        p.draw_text("Layouts", Rect::new(lr.x + 14.0, lr.y, 70.0, lr.h), 12.0, 500, Color::INK2, Align::Left, false);
+        for (i, (lbl, zone)) in [("Left", "left"), ("Right", "right"), ("Center", "center"), ("Max", "maximize")].iter().enumerate() {
+            let br = Rect::new(lr.x + lr.w - 224.0 + i as f32 * 54.0, lr.y + 9.0, 48.0, 26.0);
+            p.fill_rounded(br, 8.0, Color::rgba(255, 255, 255, 0.08));
+            p.draw_text(lbl, br, 10.5, 500, Color::WHITE, Align::Center, false);
+            self.hits.push(HitRegion { rect: br, id: format!("snap:{zone}"), tooltip: None });
+        }
+
+        // Bottom footer: Restore Taskbar + Quit
+        let qr = Rect::new(16.0, h - 48.0, 120.0, 32.0);
+        p.fill_rounded(qr, 16.0, Color::rgba(244, 63, 94, 0.18));
+        p.draw_text("Quit Tishrīn", qr, 11.5, 500, Color::ROSE, Align::Center, false);
+        self.hits.push(HitRegion { rect: qr, id: "sys:quit".into(), tooltip: None });
+
+        let rr = Rect::new(w - 178.0, h - 48.0, 162.0, 32.0);
+        p.fill_rounded(rr, 16.0, accent.with_alpha(0.22));
+        p.draw_text("Open Settings →", rr, 11.5, 500, Color::WHITE, Align::Center, false);
+        self.hits.push(HitRegion { rect: rr, id: "open:settings".into(), tooltip: None });
+    }
+
+    fn draw_search(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32, accent: Color) {
+        let apps = state.data.lock().unwrap().installed_apps.clone();
+        // Search input box
+        let ib = Rect::new(16.0, 16.0, w - 32.0, 44.0);
+        p.fill_rounded(ib, 14.0, Color::rgba(255, 255, 255, 0.08));
+        p.stroke_rounded(ib, 14.0, accent.with_alpha(0.45), 1.0);
+        p.icon_search(ib.x + 20.0, ib.y + 22.0, 16.0, Color::INK2);
+        let disp = if self.search_query.is_empty() {
+            "Search apps, sums like 18% of 240, or timer 10 min…"
+        } else {
+            &self.search_query
+        };
+        p.draw_text(
+            disp,
+            Rect::new(ib.x + 42.0, ib.y, ib.w - 56.0, ib.h),
+            13.5,
+            400,
+            if self.search_query.is_empty() { Color::INK3 } else { Color::WHITE },
+            Align::Left,
+            false,
+        );
+
+        let results = search::engine::run_search(&self.search_query, &apps);
+        let count = results.len().min(8);
+        for (i, res) in results.iter().take(count).enumerate() {
+            let r = Rect::new(16.0, 74.0 + i as f32 * 44.0, w - 32.0, 38.0);
+            let sel = i == self.search_selected;
+            p.fill_rounded(r, 11.0, if sel { accent.with_alpha(0.24) } else { Color::CARD });
+            p.draw_text(&res.title, Rect::new(r.x + 14.0, r.y, r.w - 130.0, r.h), 12.5, 500, Color::WHITE, Align::Left, false);
+            p.draw_text(&res.subtitle, Rect::new(r.x + r.w - 118.0, r.y, 104.0, r.h), 10.5, 400, Color::INK3, Align::Right, false);
+            self.hits.push(HitRegion {
+                rect: r,
+                id: format!("sr:{}:{}", res.kind, res.payload),
+                tooltip: None,
+            });
+        }
+    }
+
+    fn draw_wallpaper(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32, accent: Color) {
+        let (tab, wh, hist, note) = {
+            let d = state.data.lock().unwrap();
+            (d.wallpaper_tab, d.wallhaven_items.clone(), d.history_items.clone(), d.status_note.clone())
+        };
+        p.draw_text("Wallpaper", Rect::new(18.0, 14.0, 180.0, 22.0), 15.0, 600, Color::WHITE, Align::Left, false);
+        for (i, lbl) in ["Wallhaven", "History"].iter().enumerate() {
+            let tr = Rect::new(w - 178.0 + i as f32 * 82.0, 12.0, 76.0, 26.0);
+            p.fill_rounded(tr, 13.0, if tab == i { accent } else { Color::CARD });
+            p.draw_text(lbl, tr, 11.0, 600, if tab == i { Color::rgb(17, 18, 22) } else { Color::INK2 }, Align::Center, false);
+            self.hits.push(HitRegion { rect: tr, id: format!("wpt:{i}"), tooltip: None });
+        }
+
+        let items = if tab == 0 { &wh } else { &hist };
+        let cols = 3;
+        let gap = 10.0;
+        let tw = (w - 36.0 - gap * 2.0) / cols as f32;
+        let th = 98.0;
+        for (i, item) in items.iter().take(9).enumerate() {
+            let col = (i % cols) as f32;
+            let row = (i / cols) as f32;
+            let r = Rect::new(18.0 + col * (tw + gap), 54.0 + row * (th + gap), tw, th);
+            p.fill_rounded(r, 12.0, Color::CARD);
+            if item.thumb_url.starts_with("data:") {
+                if let Some(bmp) = self.surface.get_or_load_data_url(&format!("wp:{}", item.id), &item.thumb_url) {
+                    p.draw_bitmap_rounded(&bmp, r, 12.0);
+                }
+            } else {
+                p.draw_text(&item.title, r, 10.5, 400, Color::INK2, Align::Center, true);
+            }
+            p.stroke_rounded(r, 12.0, Color::rgba(255, 255, 255, 0.14), 1.0);
+            self.hits.push(HitRegion {
+                rect: r,
+                id: format!("wp:{}|{}", item.id, item.full_url),
+                tooltip: Some(item.title.clone()),
+            });
+        }
+        p.draw_text(&note, Rect::new(18.0, h - 34.0, w - 36.0, 20.0), 11.0, 400, Color::INK3, Align::Left, false);
+    }
+
+    fn draw_settings(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32, accent: Color) {
+        let cfg = state.data.lock().unwrap().config.clone();
+        p.draw_text("Tishrīn Settings", Rect::new(18.0, 14.0, 180.0, 24.0), 15.0, 600, Color::WHITE, Align::Left, false);
+        for (i, lbl) in ["General", "Quick", "Widgets", "About"].iter().enumerate() {
+            let tr = Rect::new(w - 310.0 + i as f32 * 74.0, 13.0, 68.0, 26.0);
+            p.fill_rounded(tr, 13.0, if self.settings_tab == i { accent } else { Color::CARD });
+            p.draw_text(lbl, tr, 11.0, 600, if self.settings_tab == i { Color::rgb(17, 18, 22) } else { Color::INK2 }, Align::Center, false);
+            self.hits.push(HitRegion { rect: tr, id: format!("stab:{i}"), tooltip: None });
+        }
+
+        let mut cy = 58.0;
+        match self.settings_tab {
+            0 => {
+                for (lbl, on, id) in [
+                    ("Hide Windows 11 taskbar", cfg.hide_windows_taskbar, "cfg:hide_tb"),
+                    ("Intercept Win key for Search", cfg.intercept_win_key, "cfg:win_key"),
+                    ("Intercept Alt+Tab switcher", cfg.intercept_alt_tab, "cfg:alt_tab"),
+                    ("Animated Tishrīn mascot", cfg.mascot_enabled, "cfg:mascot"),
+                    ("Synced song lyrics (LRCLIB)", cfg.lyrics_enabled, "cfg:lyrics"),
+                    ("24-hour clock", cfg.time_format_24h, "cfg:24h"),
+                ] {
+                    self.draw_toggle_row(p, Rect::new(18.0, cy, w - 36.0, 44.0), lbl, on, accent, id);
+                    cy += 52.0;
+                }
+                let qr = Rect::new(18.0, h - 48.0, 180.0, 32.0);
+                p.fill_rounded(qr, 16.0, Color::CARD);
+                p.draw_text("Restore Windows Taskbar", qr, 11.5, 500, Color::WHITE, Align::Center, false);
+                self.hits.push(HitRegion { rect: qr, id: "sys:restore".into(), tooltip: None });
+            }
+            1 => {
+                let bri_sup = system::controls::is_brightness_supported();
+                let bat_sup = state.data.lock().unwrap().controls.as_ref().and_then(|c| c.battery_percent).is_some();
+                p.draw_text(
+                    &format!("Detected: Brightness {} · Battery {}", if bri_sup { "supported" } else { "not supported" }, if bat_sup { "present" } else { "none (desktop)" }),
+                    Rect::new(18.0, cy, w - 36.0, 22.0),
+                    11.0,
+                    400,
+                    Color::INK2,
+                    Align::Left,
+                    false,
+                );
+                cy += 32.0;
+                for (lbl, on, id) in [
+                    ("Wi-Fi radio toggle tile", cfg.qc_show_wifi, "cfg:qc_wifi"),
+                    ("Bluetooth radio toggle tile", cfg.qc_show_bluetooth, "cfg:qc_bt"),
+                    ("Volume slider", cfg.qc_show_volume, "cfg:qc_vol"),
+                ] {
+                    self.draw_toggle_row(p, Rect::new(18.0, cy, w - 36.0, 44.0), lbl, on, accent, id);
+                    cy += 52.0;
+                }
+            }
+            2 => {
+                let items = [
+                    ("memory", "Memory", "left"),
+                    ("cpu", "Processor", "left"),
+                    ("gpu", "Graphics %", "left"),
+                    ("net", "Network", "left"),
+                    ("disk", "Storage", "left"),
+                    ("temp", "Temperature", "left"),
+                    ("ai_usage", "AI Usage", "right"),
+                    ("wallpaper", "Wallpaper", "right"),
+                    ("desktop", "Show desktop", "right"),
+                    ("osk", "Touch Keyboard", "right"),
+                    ("keyboard", "Language", "right"),
+                    ("clocks", "World clock", "right"),
+                ];
+                let cw = (w - 46.0) / 2.0;
+                for (i, (id, lbl, side)) in items.iter().enumerate() {
+                    let col = (i % 2) as f32;
+                    let row = (i / 2) as f32;
+                    let pinned = if *side == "left" {
+                        cfg.left_widgets.iter().any(|x| x == id || (*id == "disk" && x == "storage"))
+                    } else {
+                        cfg.right_widgets.iter().any(|x| x == id || (*id == "clocks" && x == "world_clock"))
+                    };
+                    let r = Rect::new(18.0 + col * (cw + 10.0), cy + row * 50.0, cw, 42.0);
+                    p.fill_rounded(r, 12.0, Color::CARD);
+                    p.draw_text(lbl, Rect::new(r.x + 12.0, r.y, cw - 88.0, r.h), 12.0, 500, Color::WHITE, Align::Left, false);
+                    let pr = Rect::new(r.x + r.w - 72.0, r.y + 9.0, 62.0, 24.0);
+                    p.fill_rounded(pr, 12.0, if pinned { accent } else { Color::rgba(255, 255, 255, 0.1) });
+                    p.draw_text(if pinned { "Pinned" } else { "Pin" }, pr, 10.5, 600, if pinned { Color::rgb(17, 18, 22) } else { Color::WHITE }, Align::Center, false);
+                    self.hits.push(HitRegion { rect: pr, id: format!("pin:{side}:{id}"), tooltip: None });
+                }
+            }
+            _ => {
+                p.draw_text("Tishrīn Native 2.0", Rect::new(18.0, cy + 16.0, w - 36.0, 28.0), 20.0, 600, Color::WHITE, Align::Left, false);
+                p.draw_text("Pure Rust · Win32 + Direct2D + DirectWrite", Rect::new(18.0, cy + 48.0, w - 36.0, 20.0), 12.5, 500, accent, Align::Left, false);
+                p.draw_text("Zero WebView2 · Zero Chromium · Instant launch · Under 50 MB RAM.", Rect::new(18.0, cy + 78.0, w - 36.0, 40.0), 12.0, 400, Color::INK2, Align::Left, true);
+            }
+        }
+    }
+
+    fn draw_toggle_row(&mut self, p: &mut Painter, r: Rect, label: &str, on: bool, accent: Color, id: &str) {
+        p.fill_rounded(r, 12.0, Color::CARD);
+        p.draw_text(label, Rect::new(r.x + 14.0, r.y, r.w - 78.0, r.h), 12.5, 500, Color::WHITE, Align::Left, false);
+        let tr = Rect::new(r.x + r.w - 54.0, r.y + 11.0, 40.0, 22.0);
+        p.fill_rounded(tr, 11.0, if on { accent } else { Color::rgba(255, 255, 255, 0.16) });
+        let kx = if on { tr.x + 29.0 } else { tr.x + 11.0 };
+        p.fill_circle(kx, tr.y + 11.0, 8.0, Color::WHITE);
+        self.hits.push(HitRegion { rect: r, id: id.into(), tooltip: None });
+    }
+
+    fn draw_calendar(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32, accent: Color) {
+        let now = chrono::Local::now();
+        p.draw_text(&now.format("%B %Y").to_string(), Rect::new(18.0, 14.0, w - 36.0, 24.0), 16.0, 600, Color::WHITE, Align::Left, false);
+        let events = state.db.list_events().unwrap_or_default();
+        if events.is_empty() {
+            p.draw_text("No upcoming events.", Rect::new(18.0, 56.0, w - 36.0, 24.0), 12.5, 400, Color::INK3, Align::Left, false);
+        } else {
+            for (i, ev) in events.iter().take(6).enumerate() {
+                let r = Rect::new(18.0, 54.0 + i as f32 * 44.0, w - 36.0, 38.0);
+                p.fill_rounded(r, 11.0, Color::CARD);
+                p.fill_circle(r.x + 14.0, r.y + 19.0, 3.5, accent);
+                p.draw_text(&ev.title, Rect::new(r.x + 26.0, r.y, r.w - 110.0, r.h), 12.0, 500, Color::WHITE, Align::Left, false);
+                p.draw_text(if ev.time.is_empty() { &ev.date } else { &ev.time }, Rect::new(r.x + r.w - 86.0, r.y, 74.0, r.h), 10.5, 400, Color::INK3, Align::Right, false);
+            }
+        }
+    }
+
+    fn draw_alerts(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32) {
+        p.draw_text("Notifications", Rect::new(18.0, 14.0, w - 36.0, 24.0), 15.0, 600, Color::WHITE, Align::Left, false);
+        let list = state.db.list_notifications().unwrap_or_default();
+        if list.is_empty() {
+            p.draw_text("No recent notifications.", Rect::new(18.0, 56.0, w - 36.0, 24.0), 12.5, 400, Color::INK3, Align::Left, false);
+        } else {
+            for (i, n) in list.iter().take(6).enumerate() {
+                let r = Rect::new(18.0, 54.0 + i as f32 * 48.0, w - 36.0, 42.0);
+                p.fill_rounded(r, 11.0, Color::CARD);
+                p.draw_text(&n.title, Rect::new(r.x + 12.0, r.y + 4.0, r.w - 24.0, 18.0), 11.5, 600, Color::WHITE, Align::Left, false);
+                p.draw_text(&n.body, Rect::new(r.x + 12.0, r.y + 22.0, r.w - 24.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+            }
+        }
+    }
+
+    pub fn hit_test(&self, x: f32, y: f32) -> Option<String> {
+        for h in self.hits.iter().rev() {
+            if h.rect.contains(x, y) {
+                return Some(h.id.clone());
+            }
+        }
+        None
+    }
+
+    pub fn handle_click(&mut self, id: &str, click_x: f32, state: &Arc<AppState>) -> bool {
+        match id {
+            "ai:refresh" => state.refresh_ai_usage(),
+            "open:settings" => self.open(PanelKind::Settings, self.anchor_cx, state),
+            "open:search" => self.open(PanelKind::Search, self.anchor_cx, state),
+            "open:wallpaper" => self.open(PanelKind::Wallpaper, self.anchor_cx, state),
+            "open:quick" => self.open(PanelKind::QuickControls, self.anchor_cx, state),
+            "med:toggle" => {
+                let _ = media::smtc::media_control("toggle");
+            }
+            "tm:10" => {
+                state.data.lock().unwrap().timer = Some(ActiveTimer {
+                    total_secs: 600,
+                    remaining_secs: 600,
+                    label: "Timer".into(),
+                    running: true,
+                });
+                state.notify_redraw();
+                return true;
+            }
+            "tm:25" => {
+                state.data.lock().unwrap().timer = Some(ActiveTimer {
+                    total_secs: 1500,
+                    remaining_secs: 1500,
+                    label: "Focus".into(),
+                    running: true,
+                });
+                state.notify_redraw();
+                return true;
+            }
+            "t:toggle" => {
+                if let Some(ref mut tm) = state.data.lock().unwrap().timer {
+                    tm.running = !tm.running;
+                }
+            }
+            "t:stop" => {
+                state.data.lock().unwrap().timer = None;
+            }
+            "qc:dark" => {
+                let cur = state.data.lock().unwrap().controls.as_ref().map(|c| c.dark_mode).unwrap_or(true);
+                let _ = system::controls::set_dark_mode(!cur);
+                state.refresh_controls();
+            }
+            "qc:wifi" => {
+                let st = state.clone();
+                state.rt.spawn_blocking(move || {
+                    let _ = system::controls::toggle_radio("wifi");
+                    st.refresh_controls();
+                });
+            }
+            "qc:bt" => {
+                let st = state.clone();
+                state.rt.spawn_blocking(move || {
+                    let _ = system::controls::toggle_radio("bluetooth");
+                    st.refresh_controls();
+                });
+            }
+            "qc:vol" => {
+                if let Some(h) = self.hits.iter().find(|h| h.id == "qc:vol") {
+                    let pct = (((click_x - h.rect.x) / h.rect.w) * 100.0).round().clamp(0.0, 100.0) as u8;
+                    let _ = system::controls::set_volume(pct);
+                    if let Some(ref mut c) = state.data.lock().unwrap().controls {
+                        c.volume = pct;
+                        c.muted = pct == 0;
+                    }
+                    self.dragging_vol = true;
+                }
+            }
+            "qc:bri" => {
+                if let Some(h) = self.hits.iter().find(|h| h.id == "qc:bri") {
+                    let pct = (((click_x - h.rect.x) / h.rect.w) * 100.0).round().clamp(0.0, 100.0) as u8;
+                    let _ = system::controls::set_brightness(pct);
+                    if let Some(ref mut c) = state.data.lock().unwrap().controls {
+                        c.brightness = Some(pct);
+                    }
+                    self.dragging_bri = true;
+                }
+            }
+            "qca:mic" => {
+                let _ = system::controls::toggle_mic_mute();
+                state.refresh_controls();
+            }
+            "qca:snip" => {
+                let _ = win32::tray::power_action("snip");
+                return true;
+            }
+            "qca:night" => {
+                let _ = system::controls::toggle_night_light();
+                state.refresh_controls();
+            }
+            "qca:output" => {
+                state.refresh_controls();
+                self.open(PanelKind::AudioOutputs, self.anchor_cx, state);
+            }
+            "qca:lock" => {
+                let _ = win32::tray::power_action("lock");
+            }
+            "qca:awake" => {
+                let cur = state.data.lock().unwrap().controls.as_ref().map(|c| c.keep_awake).unwrap_or(false);
+                system::controls::set_keep_awake(!cur);
+                state.refresh_controls();
+            }
+            "qca:dnd" => {
+                let cur = state.data.lock().unwrap().controls.as_ref().map(|c| c.dnd).unwrap_or(false);
+                system::controls::set_dnd(!cur);
+                state.refresh_controls();
+            }
+            "qca:sleep" => {
+                let _ = win32::tray::power_action("sleep");
+                return true;
+            }
+            "act:wifi_settings" => {
+                let _ = win32::tray::power_action("wifi_settings");
+            }
+            "act:bt_settings" => {
+                let _ = win32::tray::power_action("bt_settings");
+            }
+            "act:storage" => {
+                let _ = win32::tray::launch_target("ms-settings:storagesense");
+            }
+            s if s.starts_with("out:") => {
+                let _ = system::controls::set_audio_output(&s[4..]);
+                state.refresh_controls();
+                self.open(PanelKind::QuickControls, self.anchor_cx, state);
+            }
+            s if s.starts_with("snap:") => {
+                let _ = win32::windows::snap_last_window(&s[5..]);
+                return true;
+            }
+            s if s.starts_with("stab:") => {
+                self.settings_tab = s[5..].parse().unwrap_or(0);
+            }
+            s if s.starts_with("wpt:") => {
+                let t = s[4..].parse().unwrap_or(0);
+                state.data.lock().unwrap().wallpaper_tab = t;
+                if t == 0 {
+                    state.load_wallhaven(String::new(), "Top".into());
+                } else {
+                    state.load_wallpaper_history();
+                }
+            }
+            s if s.starts_with("wp:") => {
+                if let Some((wid, url)) = s[3..].split_once('|') {
+                    state.apply_wallpaper(wid.into(), url.into());
+                }
+            }
+            "cfg:hide_tb" => {
+                let hide = {
+                    let mut d = state.data.lock().unwrap();
+                    d.config.hide_windows_taskbar = !d.config.hide_windows_taskbar;
+                    d.config.hide_windows_taskbar
+                };
+                if hide {
+                    win32::taskbar::hide_windows_taskbar();
+                    let pos = state.data.lock().unwrap().config.bar_position.clone();
+                    win32::taskbar::reclaim_work_area(&pos, BAR_HEIGHT);
+                } else {
+                    win32::taskbar::restore_windows_taskbar();
+                }
+                state.save_config();
+            }
+            "cfg:win_key" => {
+                let (w, a) = {
+                    let mut d = state.data.lock().unwrap();
+                    d.config.intercept_win_key = !d.config.intercept_win_key;
+                    (d.config.intercept_win_key, d.config.intercept_alt_tab)
+                };
+                crate::hotkeys::update_flags(w, a);
+                state.save_config();
+            }
+            "cfg:alt_tab" => {
+                let (w, a) = {
+                    let mut d = state.data.lock().unwrap();
+                    d.config.intercept_alt_tab = !d.config.intercept_alt_tab;
+                    (d.config.intercept_win_key, d.config.intercept_alt_tab)
+                };
+                crate::hotkeys::update_flags(w, a);
+                state.save_config();
+            }
+            "cfg:mascot" => {
+                state.data.lock().unwrap().config.mascot_enabled ^= true;
+                state.save_config();
+            }
+            "cfg:lyrics" => {
+                state.data.lock().unwrap().config.lyrics_enabled ^= true;
+                state.save_config();
+            }
+            "cfg:24h" => {
+                state.data.lock().unwrap().config.time_format_24h ^= true;
+                state.save_config();
+            }
+            "cfg:qc_wifi" => {
+                state.data.lock().unwrap().config.qc_show_wifi ^= true;
+                state.save_config();
+            }
+            "cfg:qc_bt" => {
+                state.data.lock().unwrap().config.qc_show_bluetooth ^= true;
+                state.save_config();
+            }
+            "cfg:qc_vol" => {
+                state.data.lock().unwrap().config.qc_show_volume ^= true;
+                state.save_config();
+            }
+            s if s.starts_with("pin:") => {
+                let mut parts = s.split(':');
+                let _ = parts.next();
+                let side = parts.next().unwrap_or("left");
+                let wid = parts.next().unwrap_or("");
+                let mut d = state.data.lock().unwrap();
+                let list = if side == "left" { &mut d.config.left_widgets } else { &mut d.config.right_widgets };
+                let aliases: Vec<&str> = match wid {
+                    "disk" => vec!["disk", "storage"],
+                    "clocks" => vec!["clocks", "world_clock"],
+                    x => vec![x],
+                };
+                if list.iter().any(|x| aliases.contains(&x.as_str())) {
+                    list.retain(|x| !aliases.contains(&x.as_str()));
+                } else {
+                    list.push(wid.into());
+                }
+                drop(d);
+                state.save_config();
+            }
+            s if s.starts_with("sr:") => {
+                let rest = &s[3..];
+                if let Some((_kind, payload)) = rest.split_once(':') {
+                    self.execute_search_payload(payload, state);
+                }
+                return true;
+            }
+            "sys:restore" => win32::taskbar::restore_windows_taskbar(),
+            "sys:quit" => {
+                win32::taskbar::restore_windows_taskbar();
+                std::process::exit(0);
+            }
+            _ => {}
+        }
+        state.notify_redraw();
+        false
+    }
+
+    pub fn execute_search_payload(&mut self, payload: &str, state: &Arc<AppState>) {
+        if let Some(rest) = payload.strip_prefix("action:") {
+            if let Some(t) = rest.strip_prefix("timer:") {
+                if let Ok(secs) = t.parse::<u64>() {
+                    state.data.lock().unwrap().timer = Some(ActiveTimer {
+                        total_secs: secs,
+                        remaining_secs: secs,
+                        label: if secs >= 1500 { "Focus".into() } else { "Timer".into() },
+                        running: true,
+                    });
+                    state.notify_redraw();
+                    return;
+                }
+            } else if let Some(val) = rest.strip_prefix("copy:") {
+                if let Ok(mut cb) = arboard::Clipboard::new() {
+                    let _ = cb.set_text(val);
+                }
+                return;
+            } else if let Some(app) = rest.strip_prefix("app:") {
+                if app == "explorer" {
+                    let _ = win32::tray::launch_target("explorer.exe");
+                }
+                return;
+            } else if let Some(pw) = rest.strip_prefix("power:") {
+                let _ = win32::tray::power_action(pw);
+                return;
+            }
+        }
+        let _ = win32::tray::launch_target(payload);
+    }
+
+    pub fn on_drag(&self, x: f32, state: &Arc<AppState>) {
+        if self.dragging_vol {
+            if let Some(h) = self.hits.iter().find(|h| h.id == "qc:vol") {
+                let pct = (((x - h.rect.x) / h.rect.w) * 100.0).round().clamp(0.0, 100.0) as u8;
+                let _ = system::controls::set_volume(pct);
+                if let Some(ref mut c) = state.data.lock().unwrap().controls {
+                    c.volume = pct;
+                    c.muted = pct == 0;
+                }
+                state.notify_redraw();
+            }
+        } else if self.dragging_bri {
+            if let Some(h) = self.hits.iter().find(|h| h.id == "qc:bri") {
+                let pct = (((x - h.rect.x) / h.rect.w) * 100.0).round().clamp(0.0, 100.0) as u8;
+                let _ = system::controls::set_brightness(pct);
+                if let Some(ref mut c) = state.data.lock().unwrap().controls {
+                    c.brightness = Some(pct);
+                }
+                state.notify_redraw();
+            }
+        }
+    }
+}
