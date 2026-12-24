@@ -700,19 +700,28 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         WM_MOUSEWHEEL_MSG => {
             let delta = ((wparam.0 >> 16) as u16 as i16) as f32;
             let mut scrolled = false;
+            let mut load_more_state: Option<Arc<AppState>> = None;
             HOST.with(|cell| {
                 let Ok(mut guard) = cell.try_borrow_mut() else { return };
                 if let Some(h) = guard.as_mut() {
                     if h.panel.kind == PanelKind::Wallpaper {
-                        let next = (h.panel.wp_scroll_y - delta * 0.55)
+                        let next = (h.panel.wp_scroll_y - delta * 0.60)
                             .clamp(0.0, h.panel.wp_max_scroll);
                         if (next - h.panel.wp_scroll_y).abs() > 0.5 {
                             h.panel.wp_scroll_y = next;
                             scrolled = true;
                         }
+                        // Infinite scroll: auto-pull next live Wallhaven page near the bottom!
+                        let tab = h.state.data.lock().unwrap().wallpaper_tab;
+                        if tab == 0 && h.panel.wp_max_scroll > 0.0 && next >= h.panel.wp_max_scroll - 160.0 {
+                            load_more_state = Some(h.state.clone());
+                        }
                     }
                 }
             });
+            if let Some(st) = load_more_state {
+                st.load_more_wallhaven();
+            }
             if scrolled {
                 render_panel();
             }

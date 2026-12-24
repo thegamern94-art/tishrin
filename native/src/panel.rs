@@ -955,11 +955,34 @@ impl PanelView {
     }
 
     fn draw_wallpaper(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32, accent: Color) {
-        let (tab, wh, hist, note) = {
+        let (tab, wh, hist, note, sort, loading, has_more) = {
             let d = state.data.lock().unwrap();
-            (d.wallpaper_tab, d.wallhaven_items.clone(), d.history_items.clone(), d.status_note.clone())
+            (
+                d.wallpaper_tab,
+                d.wallhaven_items.clone(),
+                d.history_items.clone(),
+                d.status_note.clone(),
+                d.wallhaven_sort.clone(),
+                d.wallhaven_loading,
+                d.wallhaven_has_more,
+            )
         };
-        p.draw_text("Wallpaper", Rect::new(18.0, 14.0, 180.0, 22.0), 15.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Wallpaper", Rect::new(18.0, 14.0, 110.0, 22.0), 15.0, 600, Color::WHITE, Align::Left, false);
+
+        // Live Wallhaven sort chips (Top · New · Random) when on Wallhaven tab
+        if tab == 0 {
+            for (i, (key, lbl)) in [("toplist", "Top"), ("date_added", "New"), ("random", "Random")].iter().enumerate() {
+                let sr = Rect::new(112.0 + i as f32 * 64.0, 13.0, 58.0, 24.0);
+                let active = sort == *key;
+                p.fill_rounded(sr, 12.0, if active { accent.with_alpha(0.28) } else { Color::CARD });
+                if active {
+                    p.stroke_rounded(sr, 12.0, accent.with_alpha(0.75), 1.0);
+                }
+                p.draw_text(lbl, sr, 10.5, 600, if active { Color::WHITE } else { Color::INK2 }, Align::Center, false);
+                self.hits.push(HitRegion { rect: sr, id: format!("wps:{key}"), tooltip: None });
+            }
+        }
+
         for (i, lbl) in ["Wallhaven", "History"].iter().enumerate() {
             let tr = Rect::new(w - 178.0 + i as f32 * 82.0, 12.0, 76.0, 26.0);
             p.fill_rounded(tr, 13.0, if tab == i { accent } else { Color::CARD });
@@ -975,7 +998,12 @@ impl PanelView {
         let view_top = 52.0;
         let view_h = h - 92.0;
         let total_rows = (items.len() + cols - 1) / cols;
-        let content_h = if total_rows == 0 { 0.0 } else { total_rows as f32 * (th + gap) - gap };
+        let more_footer = if tab == 0 && (has_more || loading) { 46.0 } else { 0.0 };
+        let content_h = if total_rows == 0 {
+            0.0
+        } else {
+            total_rows as f32 * (th + gap) - gap + more_footer
+        };
         self.wp_max_scroll = (content_h - view_h).max(0.0);
         self.wp_scroll_y = self.wp_scroll_y.clamp(0.0, self.wp_max_scroll);
 
@@ -1009,7 +1037,6 @@ impl PanelView {
                 if hov { accent.with_alpha(0.95) } else { Color::rgba(255, 255, 255, 0.16) },
                 if hov { 2.0 } else { 1.0 },
             );
-            // Clip hit target to visible grid area
             let hy0 = r.y.max(view_top);
             let hy1 = (r.y + r.h).min(view_top + view_h);
             if hy1 > hy0 {
@@ -1018,6 +1045,36 @@ impl PanelView {
                     id: hit_id,
                     tooltip: Some(item.title.clone()),
                 });
+            }
+        }
+
+        // Inline Load More button at bottom of grid
+        if tab == 0 && (has_more || loading) && total_rows > 0 {
+            let btn_y = view_top + total_rows as f32 * (th + gap) - self.wp_scroll_y;
+            if btn_y + 34.0 >= view_top && btn_y <= view_top + view_h {
+                let br = Rect::new(w / 2.0 - 82.0, btn_y + 2.0, 164.0, 32.0);
+                p.fill_rounded(br, 16.0, if loading { Color::CARD } else { accent.with_alpha(0.24) });
+                p.stroke_rounded(br, 16.0, accent.with_alpha(0.55), 1.0);
+                p.draw_text(
+                    if loading { "Loading more…" } else { "Load more (+24)" },
+                    br,
+                    11.5,
+                    600,
+                    Color::WHITE,
+                    Align::Center,
+                    false,
+                );
+                if !loading {
+                    let hy0 = br.y.max(view_top);
+                    let hy1 = (br.y + br.h).min(view_top + view_h);
+                    if hy1 > hy0 {
+                        self.hits.push(HitRegion {
+                            rect: Rect::new(br.x, hy0, br.w, hy1 - hy0),
+                            id: "wp:more".into(),
+                            tooltip: Some("Fetch next page from Wallhaven".into()),
+                        });
+                    }
+                }
             }
         }
         p.pop_clip();
@@ -1033,7 +1090,13 @@ impl PanelView {
             p.fill_rounded(Rect::new(track_x, thumb_y, 4.0, thumb_h), 2.0, accent.with_alpha(0.72));
         }
 
-        p.draw_text(&note, Rect::new(18.0, h - 34.0, w - 36.0, 20.0), 11.0, 400, Color::INK3, Align::Left, false);
+        p.draw_text(&note, Rect::new(18.0, h - 34.0, w - 150.0, 20.0), 11.0, 400, Color::INK3, Align::Left, false);
+        if tab == 0 && has_more && !loading {
+            let mr = Rect::new(w - 118.0, h - 36.0, 100.0, 24.0);
+            p.fill_rounded(mr, 12.0, Color::CARD_HOVER);
+            p.draw_text("Load more", mr, 10.5, 600, accent, Align::Center, false);
+            self.hits.push(HitRegion { rect: mr, id: "wp:more".into(), tooltip: None });
+        }
     }
 
     fn draw_settings(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32, accent: Color) {
@@ -1406,8 +1469,17 @@ impl PanelView {
             s if s.starts_with("stab:") => {
                 self.settings_tab = s[5..].parse().unwrap_or(0);
             }
+            s if s.starts_with("wps:") => {
+                let sort = s[4..].to_string();
+                self.wp_scroll_y = 0.0;
+                state.set_wallhaven_sort(sort);
+            }
+            "wp:more" => {
+                state.load_more_wallhaven();
+            }
             s if s.starts_with("wpt:") => {
                 let t = s[4..].parse().unwrap_or(0);
+                self.wp_scroll_y = 0.0;
                 state.data.lock().unwrap().wallpaper_tab = t;
                 if t == 0 {
                     state.load_wallhaven(String::new(), "Top".into());

@@ -77,6 +77,10 @@ pub struct SharedData {
     pub toast: Option<(NotificationItem, u64)>,
     pub timer: Option<ActiveTimer>,
     pub wallhaven_items: Vec<WallpaperEntry>,
+    pub wallhaven_page: u32,
+    pub wallhaven_sort: String,
+    pub wallhaven_loading: bool,
+    pub wallhaven_has_more: bool,
     pub history_items: Vec<WallpaperEntry>,
     pub wallpaper_tab: usize, // 0 = Wallhaven, 1 = History
     pub status_note: String,
@@ -126,6 +130,10 @@ impl AppState {
                 toast: None,
                 timer: None,
                 wallhaven_items: Vec::new(),
+                wallhaven_page: 1,
+                wallhaven_sort: "toplist".into(),
+                wallhaven_loading: false,
+                wallhaven_has_more: true,
                 history_items: Vec::new(),
                 wallpaper_tab: 0,
                 status_note: String::new(),
@@ -595,18 +603,76 @@ impl AppState {
     }
 
     pub fn load_wallhaven(self: &Arc<Self>, query: String, category: String) {
+        let sort = self.data.lock().unwrap().wallhaven_sort.clone();
+        self.load_wallhaven_page(query, category, sort, 1, false);
+    }
+
+    pub fn set_wallhaven_sort(self: &Arc<Self>, sort: String) {
+        self.data.lock().unwrap().wallhaven_sort = sort.clone();
+        self.load_wallhaven_page(String::new(), "All".into(), sort, 1, false);
+    }
+
+    pub fn load_more_wallhaven(self: &Arc<Self>) {
+        let (loading, has_more, next_page, sort) = {
+            let d = self.data.lock().unwrap();
+            (d.wallhaven_loading, d.wallhaven_has_more, d.wallhaven_page + 1, d.wallhaven_sort.clone())
+        };
+        if loading || !has_more || next_page > 40 {
+            return;
+        }
+        self.load_wallhaven_page(String::new(), "All".into(), sort, next_page, true);
+    }
+
+    fn load_wallhaven_page(
+        self: &Arc<Self>,
+        query: String,
+        category: String,
+        sort: String,
+        page: u32,
+        append: bool,
+    ) {
         let st = self.clone();
         self.rt.spawn(async move {
             use base64::{engine::general_purpose::STANDARD as B64, Engine};
-            st.data.lock().unwrap().status_note = "Loading Wallhaven…".into();
+            {
+                let mut d = st.data.lock().unwrap();
+                if append && d.wallhaven_loading {
+                    return;
+                }
+                d.wallhaven_loading = true;
+                if !append {
+                    d.wallhaven_page = 1;
+                    d.wallhaven_has_more = true;
+                    d.wallhaven_items.clear();
+                    d.status_note = "Loading Wallhaven…".into();
+                } else {
+                    d.status_note = format!("Loading page {page} from Wallhaven…");
+                }
+            }
             st.notify_redraw();
-            match widgets::service::search_wallhaven(&query, &category, "toplist", 1).await {
-                Ok(mut list) => {
-                    // Store list immediately so slots show up, then download visible thumbnails concurrently.
+
+            match widgets::service::search_wallhaven(&query, &category, &sort, page).await {
+                Ok(new_list) => {
+                    let received = new_list.len();
+                    let start_idx;
+                    let mut all_ids_len;
                     {
                         let mut d = st.data.lock().unwrap();
-                        d.wallhaven_items = list.clone();
-                        d.status_note = "Loading previews…".into();
+                        if !append {
+                            d.wallhaven_items.clear();
+                        }
+                        let existing: std::collections::HashSet<String> =
+                            d.wallhaven_items.iter().map(|x| x.id.clone()).collect();
+                        start_idx = d.wallhaven_items.len();
+                        for item in new_list {
+                            if !existing.contains(&item.id) {
+                                d.wallhaven_items.push(item);
+                            }
+                        }
+                        d.wallhaven_page = page;
+                        d.wallhaven_has_more = received >= 12 && d.wallhaven_items.len() < 240;
+                        all_ids_len = d.wallhaven_items.len();
+                        d.status_note = format!("Loading previews… ({all_ids_len} total · page {page})");
                     }
                     st.notify_redraw();
 
@@ -616,43 +682,56 @@ impl AppState {
                         .build()
                         .ok();
                     if let Some(client) = client {
-                        let mut fetched = 0usize;
-                        for idx in 0..list.len().min(24) {
-                            let url = list[idx].thumb_url.clone();
-                            if url.starts_with("http") {
-                                if let Ok(resp) = client.get(&url).send().await {
-                                    if resp.status().is_success() {
-                                        if let Ok(bytes) = resp.bytes().await {
-                                            if !bytes.is_empty() {
-                                                let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
-                                                    "image/png"
-                                                } else if bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
-                                                    "image/webp"
-                                                } else {
-                                                    "image/jpeg"
-                                                };
-                                                list[idx].thumb_url = format!("data:{mime};base64,{}", B64.encode(&bytes));
-                                                fetched += 1;
-                                                let mut d = st.data.lock().unwrap();
-                                                d.wallhaven_items = list.clone();
-                                                drop(d);
-                                                st.notify_redraw();
+                        let urls: Vec<(usize, String)> = {
+                            let d = st.data.lock().unwrap();
+                            d.wallhaven_items
+                                .iter()
+                                .enumerate()
+                                .skip(start_idx)
+                                .filter(|(_, it)| it.thumb_url.starts_with("http"))
+                                .map(|(i, it)| (i, it.thumb_url.clone()))
+                                .collect()
+                        };
+                        for (idx, url) in urls {
+                            if let Ok(resp) = client.get(&url).send().await {
+                                if resp.status().is_success() {
+                                    if let Ok(bytes) = resp.bytes().await {
+                                        if !bytes.is_empty() {
+                                            let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+                                                "image/png"
+                                            } else if bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+                                                "image/webp"
+                                            } else {
+                                                "image/jpeg"
+                                            };
+                                            let data_url = format!("data:{mime};base64,{}", B64.encode(&bytes));
+                                            let mut d = st.data.lock().unwrap();
+                                            if let Some(slot) = d.wallhaven_items.get_mut(idx) {
+                                                slot.thumb_url = data_url;
                                             }
+                                            all_ids_len = d.wallhaven_items.len();
+                                            drop(d);
+                                            st.notify_redraw();
                                         }
                                     }
                                 }
                             }
                         }
-                        let mut d = st.data.lock().unwrap();
-                        d.status_note = if fetched == 0 {
-                            "Could not load Wallhaven previews".into()
-                        } else {
-                            format!("{fetched} wallpapers ready · scroll to browse · click to apply")
-                        };
                     }
+                    let mut d = st.data.lock().unwrap();
+                    d.wallhaven_loading = false;
+                    d.status_note = if all_ids_len == 0 {
+                        "No wallpapers found".into()
+                    } else if d.wallhaven_has_more {
+                        format!("{all_ids_len} wallpapers · page {page} · scroll for more")
+                    } else {
+                        format!("{all_ids_len} wallpapers loaded")
+                    };
                 }
                 Err(e) => {
-                    st.data.lock().unwrap().status_note = format!("Wallhaven: {e}");
+                    let mut d = st.data.lock().unwrap();
+                    d.wallhaven_loading = false;
+                    d.status_note = format!("Wallhaven: {e}");
                 }
             }
             st.notify_redraw();

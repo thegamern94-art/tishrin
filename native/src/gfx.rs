@@ -297,7 +297,7 @@ impl LayeredSurface {
         let b64_part = data_url.split(',').nth(1)?;
         let bytes = B64.decode(b64_part).ok()?;
         let bmp = self.create_bitmap_from_image_bytes(&bytes)?;
-        if self.bitmaps.len() > 96 {
+        if self.bitmaps.len() > 260 {
             self.bitmaps.clear();
         }
         self.bitmaps.insert(key.to_string(), bmp.clone());
