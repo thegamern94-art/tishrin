@@ -308,38 +308,60 @@ fn render_panel() {
 }
 
 fn open_panel_kind(kind: PanelKind, anchor_cx: i32) {
+    let mut show_hwnd: Option<HWND> = None;
+    let mut hide_now = false;
     HOST.with(|cell| {
-        if let Some(h) = cell.borrow_mut().as_mut() {
+        let Ok(mut guard) = cell.try_borrow_mut() else { return };
+        if let Some(h) = guard.as_mut() {
             if h.panel.kind == kind {
                 h.panel.kind = PanelKind::None;
-                unsafe {
-                    let _ = ShowWindow(h.panel_hwnd, SW_HIDE);
-                }
+                let _ = h.panel.surface.resize(1, 1);
+                h.panel.surface.clear_bitmap_cache();
+                show_hwnd = Some(h.panel_hwnd);
+                hide_now = true;
                 return;
             }
             h.panel.open(kind, anchor_cx, &h.state);
             h.panel
                 .render(h.panel_hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
-            unsafe {
-                let _ = ShowWindow(h.panel_hwnd, SW_SHOW);
-                let _ = SetForegroundWindow(h.panel_hwnd);
-            }
+            show_hwnd = Some(h.panel_hwnd);
         }
     });
+    if let Some(hwnd) = show_hwnd {
+        unsafe {
+            if hide_now {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+        if hide_now {
+            trim_working_set();
+        }
+    }
 }
 
 fn close_panel() {
+    let mut hide_hwnd: Option<HWND> = None;
     HOST.with(|cell| {
-        if let Some(h) = cell.borrow_mut().as_mut() {
+        let Ok(mut guard) = cell.try_borrow_mut() else { return };
+        if let Some(h) = guard.as_mut() {
+            if h.panel.kind == PanelKind::None {
+                return;
+            }
             h.panel.kind = PanelKind::None;
             let _ = h.panel.surface.resize(1, 1);
             h.panel.surface.clear_bitmap_cache();
-            unsafe {
-                let _ = ShowWindow(h.panel_hwnd, SW_HIDE);
-            }
+            hide_hwnd = Some(h.panel_hwnd);
         }
     });
-    trim_working_set();
+    if let Some(hwnd) = hide_hwnd {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+        trim_working_set();
+    }
 }
 
 unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -359,17 +381,22 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             LRESULT(0)
         }
         WM_APP_TOGGLE_SWITCHER => {
+            let mut show_hwnd: Option<HWND> = None;
             HOST.with(|cell| {
-                if let Some(h) = cell.borrow_mut().as_mut() {
+                let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                if let Some(h) = guard.as_mut() {
                     h.switcher.open_or_cycle(&h.state);
                     if h.switcher.visible {
                         h.switcher
                             .render(h.switcher_hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
-                        let _ = ShowWindow(h.switcher_hwnd, SW_SHOW);
-                        let _ = SetForegroundWindow(h.switcher_hwnd);
+                        show_hwnd = Some(h.switcher_hwnd);
                     }
                 }
             });
+            if let Some(hwnd) = show_hwnd {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(hwnd);
+            }
             LRESULT(0)
         }
         WM_APP_QUIT => {
@@ -581,35 +608,47 @@ unsafe extern "system" fn switcher_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
     match msg {
         WM_ACTIVATE => {
             if (wparam.0 & 0xFFFF) == 0 {
+                let mut hide = false;
                 HOST.with(|cell| {
-                    if let Some(h) = cell.borrow_mut().as_mut() {
-                        h.switcher.visible = false;
-                        let _ = ShowWindow(hwnd, SW_HIDE);
+                    let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                    if let Some(h) = guard.as_mut() {
+                        if h.switcher.visible {
+                            h.switcher.visible = false;
+                            hide = true;
+                        }
                     }
                 });
+                if hide {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
             }
             LRESULT(0)
         }
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
+            let mut hide = false;
             HOST.with(|cell| {
-                if let Some(h) = cell.borrow_mut().as_mut() {
+                let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                if let Some(h) = guard.as_mut() {
                     if vk == VK_ESCAPE.0 {
                         h.switcher.visible = false;
-                        let _ = ShowWindow(hwnd, SW_HIDE);
+                        hide = true;
                     } else if vk == VK_RETURN.0 {
                         h.switcher.confirm();
-                        let _ = ShowWindow(hwnd, SW_HIDE);
+                        hide = true;
                     } else if (b'1' as u16..=b'9' as u16).contains(&vk) {
                         let idx = (vk - b'1' as u16) as usize;
                         if idx < h.switcher.windows.len() {
                             h.switcher.selected = idx;
                             h.switcher.confirm();
-                            let _ = ShowWindow(hwnd, SW_HIDE);
+                            hide = true;
                         }
                     }
                 }
             });
+            if hide {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
