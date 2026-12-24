@@ -66,6 +66,7 @@ pub mod win32 {
 
 mod bar;
 mod bt_popup;
+mod files_mgr;
 mod gfx;
 mod hotkeys;
 mod panel;

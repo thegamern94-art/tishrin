@@ -1059,7 +1059,13 @@ pub fn handle_direct_bar_action(state: &Arc<AppState>, id: &str) -> bool {
             true
         }
         s if s.starts_with("run:") => {
-            let _ = win32::tray::launch_target(&s[4..]);
+            let target = &s[4..];
+            if target.eq_ignore_ascii_case("explorer.exe") || target.eq_ignore_ascii_case("explorer") {
+                let use_tf = state.data.lock().unwrap().config.use_tishrin_files;
+                crate::files_mgr::open_files(use_tf, None);
+            } else {
+                let _ = win32::tray::launch_target(target);
+            }
             true
         }
         _ => false,

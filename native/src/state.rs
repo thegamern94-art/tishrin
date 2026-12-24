@@ -89,6 +89,7 @@ pub struct SharedData {
     pub pending_bt_popup: Option<BluetoothDevice>,
     pub bt_devices: Vec<BluetoothDevice>,
     pub update_status: crate::updater::UpdateStatus,
+    pub files_status: crate::files_mgr::FilesStatus,
     pub bar_hwnd: isize,
     pub panel_hwnd: isize,
     pub switcher_hwnd: isize,
@@ -142,6 +143,11 @@ impl AppState {
                 pending_bt_popup: None,
                 bt_devices: Vec::new(),
                 update_status: crate::updater::UpdateStatus::Idle,
+                files_status: if crate::files_mgr::find_tishrin_files_exe().is_some() {
+                    crate::files_mgr::FilesStatus::Ready
+                } else {
+                    crate::files_mgr::FilesStatus::Idle
+                },
                 bar_hwnd: 0,
                 panel_hwnd: 0,
                 switcher_hwnd: 0,
@@ -466,6 +472,42 @@ impl AppState {
                 }
             });
         }
+    }
+
+    pub fn install_tishrin_files(self: &Arc<Self>) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            {
+                let d = st.data.lock().unwrap();
+                if matches!(
+                    d.files_status,
+                    crate::files_mgr::FilesStatus::Downloading { .. }
+                        | crate::files_mgr::FilesStatus::Extracting
+                ) {
+                    return;
+                }
+            }
+            let st_prog = st.clone();
+            let res = crate::files_mgr::download_and_install_files(move |fs| {
+                st_prog.data.lock().unwrap().files_status = fs;
+                st_prog.notify_redraw();
+            })
+            .await;
+            match res {
+                Ok(_exe) => {
+                    let mut d = st.data.lock().unwrap();
+                    d.files_status = crate::files_mgr::FilesStatus::Ready;
+                    d.config.use_tishrin_files = true;
+                    drop(d);
+                    st.save_config();
+                }
+                Err(e) => {
+                    st.data.lock().unwrap().files_status =
+                        crate::files_mgr::FilesStatus::Error(e);
+                }
+            }
+            st.notify_redraw();
+        });
     }
 
     pub fn check_for_updates(self: &Arc<Self>, manual: bool) {

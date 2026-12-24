@@ -96,7 +96,7 @@ impl PanelView {
             PanelKind::Home => (400, 440),
             PanelKind::Search => (520, 440),
             PanelKind::Wallpaper => (560, 430),
-            PanelKind::Settings => (560, 490),
+            PanelKind::Settings => (560, 548),
             PanelKind::Calendar => (380, 380),
             PanelKind::Alerts => (380, 380),
         }
@@ -1120,14 +1120,54 @@ impl PanelView {
                     ("Synced song lyrics (LRCLIB)", cfg.lyrics_enabled, "cfg:lyrics"),
                     ("24-hour clock", cfg.time_format_24h, "cfg:24h"),
                     ("Auto-check for updates", cfg.auto_update, "cfg:auto_upd"),
+                    ("Use Tishrīn Files (rustyfiles)", cfg.use_tishrin_files, "cfg:tishrin_files"),
                 ] {
                     self.draw_toggle_row(p, Rect::new(18.0, cy, w - 36.0, 44.0), lbl, on, accent, id);
-                    cy += 52.0;
+                    cy += 51.0;
+                }
+                let fs = state.data.lock().unwrap().files_status.clone();
+                if let crate::files_mgr::FilesStatus::Error(ref e) = fs {
+                    p.draw_text(e, Rect::new(18.0, h - 72.0, w - 36.0, 18.0), 10.5, 500, Color::ROSE, Align::Left, false);
                 }
                 let qr = Rect::new(18.0, h - 48.0, 180.0, 32.0);
                 p.fill_rounded(qr, 16.0, Color::CARD);
                 p.draw_text("Restore Windows Taskbar", qr, 11.5, 500, Color::WHITE, Align::Center, false);
                 self.hits.push(HitRegion { rect: qr, id: "sys:restore".into(), tooltip: None });
+
+                // Tishrīn Files install / open button right next to Restore Taskbar
+                let fr = Rect::new(w - 222.0, h - 48.0, 204.0, 32.0);
+                let (flbl, fid, fbg) = match &fs {
+                    crate::files_mgr::FilesStatus::Ready => (
+                        "Open Tishrīn Files ↗".to_string(),
+                        "files:open",
+                        accent.with_alpha(0.28),
+                    ),
+                    crate::files_mgr::FilesStatus::Downloading { pct } => (
+                        format!("Installing Files… {pct}%"),
+                        "files:busy",
+                        Color::CARD,
+                    ),
+                    crate::files_mgr::FilesStatus::Extracting => (
+                        "Extracting Files…".to_string(),
+                        "files:busy",
+                        Color::CARD,
+                    ),
+                    _ => (
+                        "Install Tishrīn Files".to_string(),
+                        "files:install",
+                        accent.with_alpha(0.22),
+                    ),
+                };
+                p.fill_rounded(fr, 16.0, fbg);
+                p.stroke_rounded(fr, 16.0, accent.with_alpha(0.50), 1.0);
+                p.draw_text(&flbl, fr, 11.5, 600, Color::WHITE, Align::Center, false);
+                if fid != "files:busy" {
+                    self.hits.push(HitRegion {
+                        rect: fr,
+                        id: fid.into(),
+                        tooltip: Some("MIT rustyfiles companion file manager".into()),
+                    });
+                }
             }
             1 => {
                 let bri_sup = system::controls::is_brightness_supported();
@@ -1538,6 +1578,25 @@ impl PanelView {
                 state.data.lock().unwrap().config.auto_update ^= true;
                 state.save_config();
             }
+            "cfg:tishrin_files" => {
+                let want_on = {
+                    let mut d = state.data.lock().unwrap();
+                    d.config.use_tishrin_files ^= true;
+                    d.config.use_tishrin_files
+                };
+                state.save_config();
+                // Automatically download & install rustyfiles the first time a user flips it on
+                if want_on && crate::files_mgr::find_tishrin_files_exe().is_none() {
+                    state.install_tishrin_files();
+                }
+            }
+            "files:install" => {
+                state.install_tishrin_files();
+            }
+            "files:open" => {
+                crate::files_mgr::open_files(true, None);
+                return true;
+            }
             "upd:check" => {
                 state.check_for_updates(true);
             }
@@ -1618,13 +1677,19 @@ impl PanelView {
                 return;
             } else if let Some(app) = rest.strip_prefix("app:") {
                 if app == "explorer" {
-                    let _ = win32::tray::launch_target("explorer.exe");
+                    let use_tf = state.data.lock().unwrap().config.use_tishrin_files;
+                    crate::files_mgr::open_files(use_tf, None);
                 }
                 return;
             } else if let Some(pw) = rest.strip_prefix("power:") {
                 let _ = win32::tray::power_action(pw);
                 return;
             }
+        }
+        if payload.eq_ignore_ascii_case("explorer.exe") || payload.eq_ignore_ascii_case("explorer") {
+            let use_tf = state.data.lock().unwrap().config.use_tishrin_files;
+            crate::files_mgr::open_files(use_tf, None);
+            return;
         }
         let _ = win32::tray::launch_target(payload);
     }

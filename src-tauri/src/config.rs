@@ -83,6 +83,8 @@ pub struct AppConfig {
     pub wallpaper_history: Vec<String>,
     #[serde(default = "default_true")]
     pub auto_update: bool,
+    #[serde(default)]
+    pub use_tishrin_files: bool,
 }
 
 impl Default for AppConfig {
@@ -159,6 +161,7 @@ impl Default for AppConfig {
             ai_usage_migrated: true,
             wallpaper_history: Vec::new(),
             auto_update: true,
+            use_tishrin_files: false,
         }
     }
 }
