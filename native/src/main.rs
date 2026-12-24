@@ -98,6 +98,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
+const WM_MOUSEWHEEL_MSG: u32 = 0x020A;
 
 #[cfg(windows)]
 #[link(name = "winmm")]
@@ -684,6 +685,27 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             } else {
                 render_panel();
                 render_bar();
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL_MSG => {
+            let delta = ((wparam.0 >> 16) as u16 as i16) as f32;
+            let mut scrolled = false;
+            HOST.with(|cell| {
+                let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                if let Some(h) = guard.as_mut() {
+                    if h.panel.kind == PanelKind::Wallpaper {
+                        let next = (h.panel.wp_scroll_y - delta * 0.55)
+                            .clamp(0.0, h.panel.wp_max_scroll);
+                        if (next - h.panel.wp_scroll_y).abs() > 0.5 {
+                            h.panel.wp_scroll_y = next;
+                            scrolled = true;
+                        }
+                    }
+                }
+            });
+            if scrolled {
+                render_panel();
             }
             LRESULT(0)
         }

@@ -214,17 +214,23 @@ impl BtPopupView {
                     p.draw_text(&format!("{bc}%"), Rect::new(cx2, 100.0, 42.0, 18.0), 12.5, 600, Color::WHITE, Align::Left, false);
                 }
             } else if let Some(bs) = dev.battery_single {
-                p.draw_text("Battery", Rect::new(tx, 80.0, 48.0, 18.0), 12.0, 500, Color::INK2, Align::Left, false);
-                let cx = Self::draw_battery_chip(&p, tx + 50.0, 80.0, bs);
+                p.draw_text("Battery", Rect::new(tx, 76.0, 48.0, 18.0), 12.0, 500, Color::INK2, Align::Left, false);
+                let cx = Self::draw_battery_chip(&p, tx + 50.0, 76.0, bs);
                 p.draw_text(
                     &format!("{bs}%"),
-                    Rect::new(cx, 80.0, 48.0, 18.0),
+                    Rect::new(cx, 76.0, 48.0, 18.0),
                     13.0,
                     600,
                     Color::WHITE,
                     Align::Left,
                     false,
                 );
+                // Honest Case indicator (Windows HFP does not expose Soundcore case telemetry)
+                p.draw_text("Case", Rect::new(tx, 98.0, 48.0, 18.0), 11.5, 500, Color::INK3, Align::Left, false);
+                let br = Rect::new(tx + 50.0, 101.0, 26.0, 12.0);
+                p.stroke_rounded(br, 4.0, Color::rgba(255, 255, 255, 0.25), 1.1);
+                p.fill_rounded(Rect::new(br.x + 27.5, br.y + 3.5, 2.2, 5.0), 1.0, Color::rgba(255, 255, 255, 0.25));
+                p.draw_text("—", Rect::new(br.x + 35.0, 98.0, 140.0, 18.0), 11.5, 500, Color::INK3, Align::Left, false);
             } else {
                 p.draw_text(
                     "Audio output ready",

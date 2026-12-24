@@ -477,7 +477,7 @@ impl AppState {
                         .ok();
                     if let Some(client) = client {
                         let mut fetched = 0usize;
-                        for idx in 0..list.len().min(9) {
+                        for idx in 0..list.len().min(24) {
                             let url = list[idx].thumb_url.clone();
                             if url.starts_with("http") {
                                 if let Ok(resp) = client.get(&url).send().await {
@@ -507,7 +507,7 @@ impl AppState {
                         d.status_note = if fetched == 0 {
                             "Could not load Wallhaven previews".into()
                         } else {
-                            format!("{fetched} wallpapers ready · click to apply")
+                            format!("{fetched} wallpapers ready · scroll to browse · click to apply")
                         };
                     }
                 }

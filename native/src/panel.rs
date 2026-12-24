@@ -23,6 +23,8 @@ pub struct PanelView {
     pub slide_from_top: bool,
     pub dragging_vol: bool,
     pub dragging_bri: bool,
+    pub wp_scroll_y: f32,
+    pub wp_max_scroll: f32,
     pub x: i32,
     pub y: i32,
     pub w: i32,
@@ -45,6 +47,8 @@ impl PanelView {
             slide_from_top: true,
             dragging_vol: false,
             dragging_bri: false,
+            wp_scroll_y: 0.0,
+            wp_max_scroll: 0.0,
             x: 0,
             y: BAR_HEIGHT + 8,
             w: 400,
@@ -118,6 +122,7 @@ impl PanelView {
             state.refresh_ai_usage();
         }
         if kind == PanelKind::Wallpaper {
+            self.wp_scroll_y = 0.0;
             let tab = state.data.lock().unwrap().wallpaper_tab;
             if tab == 0 {
                 state.load_wallhaven(String::new(), "Top".into());
@@ -952,14 +957,27 @@ impl PanelView {
         }
 
         let items = if tab == 0 { &wh } else { &hist };
-        let cols = 3;
+        let cols = 3usize;
         let gap = 10.0;
-        let tw = (w - 36.0 - gap * 2.0) / cols as f32;
+        let tw = (w - 36.0 - gap * 2.0 - 8.0) / cols as f32;
         let th = 98.0;
-        for (i, item) in items.iter().take(9).enumerate() {
+        let view_top = 52.0;
+        let view_h = h - 92.0;
+        let total_rows = (items.len() + cols - 1) / cols;
+        let content_h = if total_rows == 0 { 0.0 } else { total_rows as f32 * (th + gap) - gap };
+        self.wp_max_scroll = (content_h - view_h).max(0.0);
+        self.wp_scroll_y = self.wp_scroll_y.clamp(0.0, self.wp_max_scroll);
+
+        let clip_r = Rect::new(14.0, view_top, w - 28.0, view_h);
+        p.push_clip(clip_r);
+        for (i, item) in items.iter().enumerate() {
             let col = (i % cols) as f32;
             let row = (i / cols) as f32;
-            let r = Rect::new(18.0 + col * (tw + gap), 54.0 + row * (th + gap), tw, th);
+            let ry = view_top + row * (th + gap) - self.wp_scroll_y;
+            if ry + th < view_top - 4.0 || ry > view_top + view_h + 4.0 {
+                continue;
+            }
+            let r = Rect::new(18.0 + col * (tw + gap), ry, tw, th);
             let hit_id = format!("wp:{}|{}", item.id, item.full_url);
             let hov = self.hover_id.as_deref() == Some(hit_id.as_str());
             p.fill_rounded(r, 12.0, Color::CARD);
@@ -980,12 +998,30 @@ impl PanelView {
                 if hov { accent.with_alpha(0.95) } else { Color::rgba(255, 255, 255, 0.16) },
                 if hov { 2.0 } else { 1.0 },
             );
-            self.hits.push(HitRegion {
-                rect: r,
-                id: hit_id,
-                tooltip: Some(item.title.clone()),
-            });
+            // Clip hit target to visible grid area
+            let hy0 = r.y.max(view_top);
+            let hy1 = (r.y + r.h).min(view_top + view_h);
+            if hy1 > hy0 {
+                self.hits.push(HitRegion {
+                    rect: Rect::new(r.x, hy0, r.w, hy1 - hy0),
+                    id: hit_id,
+                    tooltip: Some(item.title.clone()),
+                });
+            }
         }
+        p.pop_clip();
+
+        // Slim liquid scrollbar thumb when scrollable
+        if self.wp_max_scroll > 1.0 {
+            let track_x = w - 12.0;
+            let track_h = view_h;
+            p.fill_rounded(Rect::new(track_x, view_top, 4.0, track_h), 2.0, Color::rgba(255, 255, 255, 0.10));
+            let thumb_h = (track_h * (view_h / content_h)).clamp(28.0, track_h);
+            let frac = (self.wp_scroll_y / self.wp_max_scroll).clamp(0.0, 1.0);
+            let thumb_y = view_top + frac * (track_h - thumb_h);
+            p.fill_rounded(Rect::new(track_x, thumb_y, 4.0, thumb_h), 2.0, accent.with_alpha(0.72));
+        }
+
         p.draw_text(&note, Rect::new(18.0, h - 34.0, w - 36.0, 20.0), 11.0, 400, Color::INK3, Align::Left, false);
     }
 
