@@ -367,7 +367,7 @@ impl LayeredSurface {
         }
     }
 
-    pub fn end_and_present(
+    pub fn present_only(
         &self,
         hwnd: windows::Win32::Foundation::HWND,
         x: i32,
@@ -375,7 +375,6 @@ impl LayeredSurface {
         alpha: u8,
     ) {
         unsafe {
-            let _ = self.rt.EndDraw(None, None);
             let dst = POINT { x, y };
             let src = POINT { x: 0, y: 0 };
             let sz = SIZE {
@@ -400,6 +399,19 @@ impl LayeredSurface {
                 ULW_ALPHA,
             );
         }
+    }
+
+    pub fn end_and_present(
+        &self,
+        hwnd: windows::Win32::Foundation::HWND,
+        x: i32,
+        y: i32,
+        alpha: u8,
+    ) {
+        unsafe {
+            let _ = self.rt.EndDraw(None, None);
+        }
+        self.present_only(hwnd, x, y, alpha);
     }
 }
 
@@ -671,6 +683,51 @@ impl<'a> Painter<'a> {
                     self.rt.DrawGeometry(&geom, &lb, stroke, &self.gfx.round_stroke);
                 }
             }
+        }
+    }
+
+    pub fn push_clip(&self, r: Rect) {
+        unsafe {
+            self.rt.PushAxisAlignedClip(
+                &r.to_d2d(),
+                windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            );
+        }
+    }
+
+    pub fn pop_clip(&self) {
+        unsafe {
+            self.rt.PopAxisAlignedClip();
+        }
+    }
+
+    pub fn draw_text_unclipped(
+        &mut self,
+        text: &str,
+        x: f32,
+        y: f32,
+        h: f32,
+        size: f32,
+        weight: u32,
+        c: Color,
+    ) {
+        let fmt = self.gfx.text_format(size, weight, false);
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let Ok(layout): Result<IDWriteTextLayout, _> =
+                self.gfx.dwrite.CreateTextLayout(&wide, &fmt, 4096.0, h.max(1.0))
+            else {
+                return;
+            };
+            let _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            let _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            let b = self.brush(c);
+            self.rt.DrawTextLayout(
+                D2D_POINT_2F { x, y },
+                &layout,
+                &b,
+                windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
+            );
         }
     }
 

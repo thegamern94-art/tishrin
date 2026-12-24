@@ -201,20 +201,35 @@ impl AppState {
             });
         }
 
-        // SMTC Media + synced lyrics (2s, emits redraw only on change)
+        // SMTC Media + synced lyrics (2s poll; shows track immediately, then enriches with lyrics)
         {
             let st = self.clone();
             self.rt.spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_secs(2));
+                let mut tick = tokio::time::interval(Duration::from_millis(1200));
                 let mut last_sig = String::new();
                 loop {
                     tick.tick().await;
                     let lyrics_enabled = st.data.lock().unwrap().config.lyrics_enabled;
                     if let Ok(mut m) = tokio::task::spawn_blocking(media::smtc::get_media_state).await {
-                        if m.active && lyrics_enabled {
-                            let lines = media::lyrics::fetch_synced_lyrics(&m.title, &m.artist).await;
-                            m.lyric_line = media::lyrics::current_line(&lines, m.position_secs);
-                            m.lyrics = lines;
+                        // Show active track + album art immediately without waiting on LRCLIB HTTP calls.
+                        if m.active {
+                            let prev_same_track = st
+                                .data
+                                .lock()
+                                .unwrap()
+                                .media
+                                .as_ref()
+                                .map(|p| p.title == m.title && p.artist == m.artist)
+                                .unwrap_or(false);
+                            if !prev_same_track {
+                                st.data.lock().unwrap().media = Some(m.clone());
+                                st.notify_redraw();
+                            }
+                            if lyrics_enabled {
+                                let lines = media::lyrics::fetch_synced_lyrics(&m.title, &m.artist).await;
+                                m.lyric_line = media::lyrics::current_line(&lines, m.position_secs);
+                                m.lyrics = lines;
+                            }
                         }
                         let sig = format!(
                             "{}|{}|{}|{}|{}",
@@ -222,7 +237,7 @@ impl AppState {
                             m.playing,
                             m.title,
                             m.lyric_line.as_deref().unwrap_or(""),
-                            if m.playing { m.position_secs as u64 / 4 } else { 0 }
+                            if m.playing { m.position_secs as u64 / 2 } else { 0 }
                         );
                         if sig != last_sig {
                             last_sig = sig;

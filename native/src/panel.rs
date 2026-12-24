@@ -19,6 +19,8 @@ pub struct PanelView {
     pub search_selected: usize,
     pub settings_tab: usize, // 0=General, 1=Quick, 2=Widgets, 3=About
     pub anim_alpha: u8,
+    pub anim_t: f32,
+    pub slide_from_top: bool,
     pub dragging_vol: bool,
     pub dragging_bri: bool,
     pub x: i32,
@@ -39,6 +41,8 @@ impl PanelView {
             search_selected: 0,
             settings_tab: 0,
             anim_alpha: 255,
+            anim_t: 1.0,
+            slide_from_top: true,
             dragging_vol: false,
             dragging_bri: false,
             x: 0,
@@ -100,7 +104,9 @@ impl PanelView {
     pub fn open(&mut self, kind: PanelKind, anchor_cx: i32, state: &Arc<AppState>) {
         self.kind = kind.clone();
         self.anchor_cx = anchor_cx;
-        self.anim_alpha = 255;
+        self.anim_t = 0.0;
+        self.anim_alpha = 20;
+        self.slide_from_top = state.data.lock().unwrap().config.bar_position != "bottom";
         if kind == PanelKind::Search {
             self.search_query.clear();
             self.search_selected = 0;
@@ -119,6 +125,21 @@ impl PanelView {
                 state.load_wallpaper_history();
             }
         }
+    }
+
+    /// Zero-redraw entrance animation (ease-out cubic slide + fade via UpdateLayeredWindow).
+    pub fn step_anim(&mut self, hwnd: HWND, dt: f32) -> bool {
+        if self.kind == PanelKind::None || self.anim_t >= 1.0 {
+            return false;
+        }
+        self.anim_t = (self.anim_t + dt / 0.16).min(1.0);
+        let inv = 1.0 - self.anim_t;
+        let eased = 1.0 - inv * inv * inv;
+        self.anim_alpha = (eased * 255.0).round() as u8;
+        let slide = ((1.0 - eased) * 8.0).round() as i32;
+        let py = if self.slide_from_top { self.y - slide } else { self.y + slide };
+        self.surface.present_only(hwnd, self.x, py, self.anim_alpha);
+        true
     }
 
     pub fn render(&mut self, hwnd: HWND, gfx: &mut GfxContext, state: &Arc<AppState>, sw: i32, sh: i32) {

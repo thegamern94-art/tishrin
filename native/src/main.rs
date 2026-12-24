@@ -95,6 +95,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
+#[cfg(windows)]
+#[link(name = "winmm")]
+extern "system" {
+    fn timeBeginPeriod(uPeriod: u32) -> u32;
+    fn timeEndPeriod(uPeriod: u32) -> u32;
+}
+
 struct UiHost {
     state: Arc<AppState>,
     gfx: GfxContext,
@@ -106,7 +113,10 @@ struct UiHost {
     switcher_hwnd: HWND,
     screen_w: i32,
     screen_h: i32,
-    timer_ticks: u32,
+    last_frame: std::time::Instant,
+    timer_accum: f32,
+    trim_accum: f32,
+    panel_refresh_accum: f32,
 }
 
 thread_local! {
@@ -255,8 +265,11 @@ fn main() {
             cfg.intercept_alt_tab,
         );
 
+        #[cfg(windows)]
+        let _ = timeBeginPeriod(1);
         let _ = ShowWindow(bar_hwnd, SW_SHOW);
-        let _ = SetTimer(bar_hwnd, 1, 250, None);
+        // 8 ms tick (~120 FPS with timeBeginPeriod(1)) driven by real Instant dt
+        let _ = SetTimer(bar_hwnd, 1, 8, None);
 
         HOST.with(|cell| {
             *cell.borrow_mut() = Some(UiHost {
@@ -270,7 +283,10 @@ fn main() {
                 switcher_hwnd,
                 screen_w: sw,
                 screen_h: sh,
-                timer_ticks: 0,
+                last_frame: std::time::Instant::now(),
+                timer_accum: 0.0,
+                trim_accum: 0.0,
+                panel_refresh_accum: 0.0,
             });
         });
 
@@ -282,6 +298,8 @@ fn main() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        #[cfg(windows)]
+        let _ = timeEndPeriod(1);
     }
 
     restore_taskbar_safe();
@@ -405,36 +423,66 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             LRESULT(0)
         }
         WM_TIMER => {
-            let mut need_bar = false;
+            let mut need_bar = true;
+            let mut need_panel_redraw = false;
             HOST.with(|cell| {
-                if let Some(h) = cell.borrow_mut().as_mut() {
-                    h.timer_ticks = h.timer_ticks.wrapping_add(1);
-                    h.bar.anim_t += 0.25;
-                    let media_playing = h.state.data.lock().unwrap().media.as_ref().map(|m| m.active && m.playing).unwrap_or(false);
+                let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                if let Some(h) = guard.as_mut() {
+                    let now = std::time::Instant::now();
+                    let dt = now
+                        .duration_since(h.last_frame)
+                        .as_secs_f32()
+                        .clamp(0.001, 0.05);
+                    h.last_frame = now;
+                    h.bar.dt = dt;
+                    h.bar.anim_t += dt;
+
                     let timer_active = h.state.data.lock().unwrap().timer.as_ref().map(|t| t.running).unwrap_or(false);
-                    if timer_active && h.timer_ticks % 4 == 0 {
-                        let mut d = h.state.data.lock().unwrap();
-                        if let Some(ref mut tm) = d.timer {
-                            if tm.remaining_secs <= 1 {
-                                d.timer = None;
-                            } else {
-                                tm.remaining_secs -= 1;
+                    if timer_active {
+                        h.timer_accum += dt;
+                        if h.timer_accum >= 1.0 {
+                            h.timer_accum -= 1.0;
+                            let mut d = h.state.data.lock().unwrap();
+                            if let Some(ref mut tm) = d.timer {
+                                if tm.remaining_secs <= 1 {
+                                    d.timer = None;
+                                } else {
+                                    tm.remaining_secs -= 1;
+                                }
                             }
+                            need_panel_redraw = h.panel.kind == PanelKind::Home;
                         }
-                        need_bar = true;
+                    } else {
+                        h.timer_accum = 0.0;
                     }
-                    // Animate bar smoothly when playing music or timer running, else gently every 1s for mascot
-                    if media_playing || h.timer_ticks % 4 == 0 {
-                        need_bar = true;
+
+                    // Smooth zero-redraw entrance fade + slide for open panel
+                    let _ = h.panel.step_anim(h.panel_hwnd, dt);
+
+                    // Refresh open live panels gently (1s) instead of every frame
+                    if h.panel.kind != PanelKind::None {
+                        h.panel_refresh_accum += dt;
+                        if h.panel_refresh_accum >= 1.0 {
+                            h.panel_refresh_accum = 0.0;
+                            need_panel_redraw = true;
+                        }
+                    } else {
+                        h.panel_refresh_accum = 0.0;
                     }
-                    // Trim unused heap/standby pages periodically to keep RAM well under 50 MB
-                    if h.timer_ticks == 16 || h.timer_ticks % 120 == 0 {
+
+                    // Periodic working-set trim (every 30s) to stay well under 50 MB RAM
+                    h.trim_accum += dt;
+                    if h.trim_accum >= 30.0 {
+                        h.trim_accum = 0.0;
                         trim_working_set();
                     }
+                    need_bar = true;
                 }
             });
             if need_bar {
                 render_bar();
+            }
+            if need_panel_redraw {
                 render_panel();
             }
             LRESULT(0)
