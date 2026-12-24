@@ -495,11 +495,25 @@ impl AppState {
             .await;
             match res {
                 Ok(_exe) => {
+                    let now_ms = chrono::Utc::now().timestamp_millis() as u64;
                     let mut d = st.data.lock().unwrap();
                     d.files_status = crate::files_mgr::FilesStatus::Ready;
                     d.config.use_tishrin_files = true;
+                    d.toast = Some((
+                        NotificationItem {
+                            id: "files:ready".into(),
+                            app_name: "Tishrīn".into(),
+                            title: "Tishrīn Files installed".into(),
+                            body: "Opening rustyfiles…".into(),
+                            timestamp_ms: now_ms as i64,
+                            otp_code: None,
+                            otp_expires_ms: None,
+                        },
+                        now_ms + 5000,
+                    ));
                     drop(d);
                     st.save_config();
+                    crate::files_mgr::open_files(true, None);
                 }
                 Err(e) => {
                     st.data.lock().unwrap().files_status =
