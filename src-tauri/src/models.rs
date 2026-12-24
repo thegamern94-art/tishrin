@@ -89,6 +89,8 @@ pub struct TelemetrySnapshot {
     pub gpu_vram_used_mb: Option<u64>,
     pub gpu_vram_total_mb: Option<u64>,
     pub gpu_temp_c: Option<f32>,
+    #[serde(default)]
+    pub cpu_temp_c: Option<f32>,
     pub display_info: String,
     pub temps: Vec<TempReading>,
     pub uptime_secs: u64,

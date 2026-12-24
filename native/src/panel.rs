@@ -57,7 +57,18 @@ impl PanelView {
             PanelKind::Memory => (400, 492),
             PanelKind::Network => (392, 412),
             PanelKind::Gpu => (388, 308),
-            PanelKind::Temp => (372, 286),
+            PanelKind::Temp => {
+                let n = state
+                    .data
+                    .lock()
+                    .unwrap()
+                    .telemetry
+                    .as_ref()
+                    .map(|t| t.temps.len() as i32)
+                    .unwrap_or(2)
+                    .max(1);
+                (372, (190 + n * 42).clamp(260, 420))
+            }
             PanelKind::Disk => (376, 200),
             PanelKind::QuickControls => {
                 let c = &d.config;
@@ -517,6 +528,8 @@ impl PanelView {
             let d = state.data.lock().unwrap();
             (d.telemetry.clone(), d.config.temperature_unit.clone())
         };
+        let cpu_t = tel.as_ref().and_then(|t| t.cpu_temp_c);
+        let gpu_t = tel.as_ref().and_then(|t| t.gpu_temp_c);
         let temps = tel.map(|t| t.temps).unwrap_or_default();
         let warmest = temps.iter().map(|t| t.celsius).reduce(f32::max);
         let fmt = |c: f32| if tu == "F" { format!("{}°", (c * 1.8 + 32.0).round() as i32) } else { format!("{}°", c.round() as i32) };
@@ -526,10 +539,16 @@ impl PanelView {
         p.arc_ring(52.0, 82.0, 28.0, pct, 6.0, Color::rgba(255, 255, 255, 0.10), Color::GOLD);
         p.draw_text(&warmest.map(fmt).unwrap_or_else(|| "—".into()), Rect::new(24.0, 66.0, 56.0, 32.0), 15.0, 700, Color::WHITE, Align::Center, false);
         p.draw_text(if warmest.is_some() { "At its warmest" } else { "No sensor exposed" }, Rect::new(98.0, 62.0, w - 116.0, 22.0), 14.0, 600, Color::WHITE, Align::Left, false);
-        p.draw_text(&format!("of {} measured", temps.len()), Rect::new(98.0, 84.0, w - 116.0, 18.0), 11.0, 400, Color::INK3, Align::Left, false);
+        let summary = match (cpu_t, gpu_t) {
+            (Some(c), Some(g)) => format!("CPU {}  ·  GPU {}", fmt(c), fmt(g)),
+            (Some(c), None) => format!("CPU {}", fmt(c)),
+            (None, Some(g)) => format!("GPU {}", fmt(g)),
+            (None, None) => format!("{} sensors measured", temps.len()),
+        };
+        p.draw_text(&summary, Rect::new(98.0, 84.0, w - 116.0, 18.0), 11.5, 500, Color::INK2, Align::Left, false);
 
         for (i, t) in temps.iter().enumerate() {
-            let y = 136.0 + i as f32 * 40.0;
+            let y = 136.0 + i as f32 * 42.0;
             p.draw_text(&t.label, Rect::new(18.0, y, w - 90.0, 18.0), 12.0, 400, Color::INK2, Align::Left, false);
             p.draw_text(&fmt(t.celsius), Rect::new(w - 72.0, y, 54.0, 18.0), 12.0, 600, Color::WHITE, Align::Right, false);
             let fp = ((t.celsius - 20.0) / 80.0 * 100.0).clamp(8.0, 100.0);
@@ -538,7 +557,7 @@ impl PanelView {
             p.fill_rounded(Rect::new(18.0, y + 22.0, (w - 36.0) * fp / 100.0, 6.0), 3.0, bc);
         }
 
-        p.draw_text("Live readings reported by your PC hardware.", Rect::new(18.0, h - 42.0, w - 36.0, 28.0), 10.5, 400, Color::INK3, Align::Left, true);
+        p.draw_text("Live ACPI thermal zone & GPU hardware sensors.", Rect::new(18.0, h - 38.0, w - 36.0, 24.0), 10.5, 400, Color::INK3, Align::Left, true);
     }
 
     fn draw_disk(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32) {

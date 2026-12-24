@@ -86,6 +86,91 @@ struct GpuReading {
     temp_c: Option<f32>,
 }
 
+/// Reads ACPI thermal zones via Windows PDH (`\Thermal Zone Information(*)\High Precision Temperature`).
+/// Works without Administrator rights and spawns no subprocess.
+#[cfg(windows)]
+fn query_thermal_zones() -> Vec<(String, f32)> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
+        PdhGetFormattedCounterArrayW, PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W,
+        PDH_FMT_DOUBLE,
+    };
+
+    const PDH_MORE_DATA: u32 = 0x8000_07D2;
+
+    let mut out = Vec::new();
+    unsafe {
+        let mut query: isize = 0;
+        if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
+            return out;
+        }
+        let path: Vec<u16> = "\\Thermal Zone Information(*)\\High Precision Temperature\0"
+            .encode_utf16()
+            .collect();
+        let mut counter: isize = 0;
+        if PdhAddEnglishCounterW(query, PCWSTR(path.as_ptr()), 0, &mut counter) != 0 {
+            let _ = PdhCloseQuery(query);
+            return out;
+        }
+        if PdhCollectQueryData(query) != 0 {
+            let _ = PdhCloseQuery(query);
+            return out;
+        }
+
+        let mut buf_size: u32 = 0;
+        let mut item_count: u32 = 0;
+        let st = PdhGetFormattedCounterArrayW(
+            counter,
+            PDH_FMT_DOUBLE,
+            &mut buf_size,
+            &mut item_count,
+            None,
+        );
+        if (st == PDH_MORE_DATA || st == 0) && buf_size > 0 {
+            // Allocate 8-byte aligned buffer large enough for PDH_FMT_COUNTERVALUE_ITEM_W array
+            let words = (buf_size as usize + 7) / 8;
+            let mut raw = vec![0u64; words];
+            let items_ptr = raw.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+            let st2 = PdhGetFormattedCounterArrayW(
+                counter,
+                PDH_FMT_DOUBLE,
+                &mut buf_size,
+                &mut item_count,
+                Some(items_ptr),
+            );
+            if st2 == 0 {
+                let slice = std::slice::from_raw_parts(items_ptr, item_count as usize);
+                for it in slice {
+                    let v = it.FmtValue.Anonymous.doubleValue;
+                    if !v.is_finite() || v <= 0.0 {
+                        continue;
+                    }
+                    // High Precision Temperature is tenths of Kelvin (e.g. 3212 -> 48.1°C).
+                    let kelvin = if v > 1000.0 { v / 10.0 } else { v };
+                    let c = (kelvin - 273.15) as f32;
+                    if !(5.0..=120.0).contains(&c) {
+                        continue;
+                    }
+                    let name = if it.szName.is_null() {
+                        String::new()
+                    } else {
+                        it.szName.to_string().unwrap_or_default()
+                    };
+                    out.push((name, (c * 10.0).round() / 10.0));
+                }
+            }
+        }
+        let _ = PdhCloseQuery(query);
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn query_thermal_zones() -> Vec<(String, f32)> {
+    Vec::new()
+}
+
 fn query_nvidia_gpu() -> GpuReading {
     #[cfg(windows)]
     {
@@ -318,7 +403,27 @@ impl TelemetryService {
             h.iter().copied().collect::<Vec<f32>>()
         };
 
+        let zones = query_thermal_zones();
+        // Prefer the THRM ACPI zone for CPU; otherwise fall back to the warmest valid thermal zone.
+        let cpu_zone_idx = zones
+            .iter()
+            .position(|(n, _)| n.to_ascii_lowercase().contains("thrm"))
+            .or_else(|| {
+                zones
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1 .1.partial_cmp(&b.1 .1).unwrap_or(std::cmp::Ordering::Equal))
+                    .map(|(i, _)| i)
+            });
+        let cpu_temp_c = cpu_zone_idx.map(|i| zones[i].1);
+
         let mut temps = Vec::new();
+        if let Some(ct) = cpu_temp_c {
+            temps.push(TempReading {
+                label: "CPU".into(),
+                celsius: ct,
+            });
+        }
         if let Some(gt) = gpu.temp_c {
             temps.push(TempReading {
                 label: gpu
@@ -328,6 +433,23 @@ impl TelemetryService {
                     .replace("NVIDIA GeForce ", ""),
                 celsius: (gt * 10.0).round() / 10.0,
             });
+        }
+        for (i, (name, c)) in zones.iter().enumerate() {
+            if Some(i) == cpu_zone_idx {
+                continue;
+            }
+            let short = name
+                .rsplit('.')
+                .next()
+                .unwrap_or(name)
+                .trim()
+                .to_ascii_uppercase();
+            let label = if short.is_empty() {
+                "Board".into()
+            } else {
+                format!("Board ({short})")
+            };
+            temps.push(TempReading { label, celsius: *c });
         }
 
         let hw = STATIC_HW.get();
@@ -369,6 +491,7 @@ impl TelemetryService {
             gpu_vram_used_mb: gpu.vram_used_mb,
             gpu_vram_total_mb: gpu.vram_total_mb,
             gpu_temp_c: gpu.temp_c,
+            cpu_temp_c,
             display_info: hw.map(|x| x.display_info.clone()).unwrap_or_default(),
             temps,
             uptime_secs: System::uptime(),

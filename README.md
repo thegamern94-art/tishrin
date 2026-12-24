@@ -6,6 +6,7 @@
 
 <p align="center">
   <strong>A free, open-source floating pill taskbar, Dynamic Pill, Start search, Alt+Tab switcher, and widget suite for Windows 11.</strong><br/>
+  Pure Rust Win32 + Direct2D/DirectWrite native shell (~22 MB RAM, ~5.6 MB single <code>.exe</code>, zero WebView2).<br/>
   Zero paywalls. Zero subscriptions. Zero telemetry. Zero accounts.
 </p>
 
@@ -18,24 +19,24 @@
 
 ---
 
-## Features (v1.0)
+## Features
 
-- **Floating Pill Taskbar** — Separate frosted capsule pills along the **top or bottom** edge of Windows 11, registered as a real AppBar (`SHAppBarMessage`). Safely hides & **always restores** the stock Windows taskbar (normal quit, tray exit, `Ctrl+C`, panic hook, or `--restore-taskbar`).
-- **Center Dynamic Pill ("Island")** — 8 priority-queued live states:
-  - Rest (date & time + animated Tishrīn mascot)
-  - Music (album art, animated EQ, hover playback controls, **LRCLIB** synced rolling lyrics)
-  - Messages (local toast notifications with marquee scroll)
-  - Login codes (100% **on-device** OTP extraction, countdown ring, one-click `Copy` → `Copied`)
-  - Meetings (upcoming calendar alert 30 min before start)
-  - File Stash (drag files onto the pill to stash them)
-  - Headphones (Bluetooth connect card with battery readout)
-  - Timer (countdown with orange edge-wrapping progress stroke)
-- **Hover Home Panel** — Greeting + animated mascot, live clock, Now Playing scrub/controls (or 4-hr weather), Timer & Focus launchers, Stash, Wallpaper switcher, To-dos, Alerts, and 7-day calendar strip with quick add.
-- **Start / Search (`Win` key)** — Intercepts single `Win` taps (preserving `Win+R`, `Win+D`, etc.). Searches installed apps & settings, evaluates **inline math** (`18% of 240` → `43.2`), runs **commands** (`timer 10 min`, `focus 25`, `lock`, `dark`, `light`), web fallback, and power controls.
-- **Alt+Tab Switcher** — Numbered (`1–9`) live window preview cards with **type-to-filter** shrinking dynamically, `Tab` / `1–9` / `Del` / `Esc`.
-- **Wallpaper-Adaptive Theming** — Curated paintings wallpaper picker (`Surprise me`, `Put back the old one` undo) that changes your Windows desktop wallpaper and **instantly recolors every pill & panel** to match.
-- **Calendar, Weather, Quick Controls & 12-Category Widgets** — Month grid with dots + ICS feed sync + natural-language quick add (`Dentist Friday 3pm`), zero-key Open-Meteo weather, CoreAudio volume & mute, brightness, battery, Dark/Light mode, DND, Keep Awake, Snip, Lock, RSS Headlines, Daily Quotes, GitHub commits, Crypto prices, and dashboard widgets across 12 categories.
-- **Animated Tishrīn Mascot** — Custom smiling terracotta **ت** leaf companion (without wordmark) with blinking, hover winking, click bouncing, music groove, and sleepy night mode.
+- **Ultra-Light Native Shell (`tishrin-native.exe`)** — Pure Rust + Win32 + Direct2D/DirectWrite rendered into premultiplied layered windows (`UpdateLayeredWindow`). **~22 MB idle RAM**, **~32 MB with panels open**, **0 WebView2 processes**, **~5.6 MB standalone executable**.
+- **Floating Pill Taskbar** — Separate frosted glass capsule pills along the **top or bottom** edge of Windows 11, registered as a real AppBar (`SHAppBarMessage`). Safely hides & **always restores** the stock Windows taskbar (normal quit, panic hook, or `--restore-taskbar`).
+- **Animated Tishrīn Mascot** — Custom smiling terracotta **ت** leaf companion in the center Dynamic Pill, Home, Settings, and Quick Controls with breathing, blinking, winking + hop + sparkles, music groove, and sleepy night mode.
+- **Center Dynamic Pill** — Date & time, live media with album art + EQ + **LRCLIB** synced lyrics, notifications, and active countdown timer with inline pause/resume & stop controls.
+- **Real Hardware Telemetry Pills & Cards**:
+  - **CPU** — Utilization ring, per-thread bar graph, live area chart, model specs, and top processes.
+  - **GPU** — Live `nvidia-smi` utilization %, VRAM usage, temperature, and display specs.
+  - **Memory** — 16-block LED bar, RAM specs, and top memory apps.
+  - **Temperature** — Live **CPU (Windows PDH ACPI thermal zone, zero admin)** + **GPU (`nvidia-smi`)** readings in both the bar pill and panel, with color-coded bars and optional board sensor.
+  - **Network & Storage** — Live throughput charts, adapter/IP/gateway/DNS info, and local drive usage.
+  - **AI Usage (Antigravity)** — Dual-ring `5h` / `weekly` quota limits from `agy -p "/usage"` (zero tokens spent) and real today token totals from local session logs.
+- **Quick Controls** — Real WinRT **Wi-Fi / Bluetooth** radio toggles, **CoreAudio** volume slider, inline **Audio Output** device picker, real **Night Light** CloudStore toggle, Snip, Lock, Awake, DND, and Sleep. Automatically hides Battery on desktops and Brightness on monitors without WMI brightness support (configurable in Settings → Quick).
+- **Start / Search (`Win` key)** — Intercepts single `Win` taps (preserving `Win+R`, `Win+D`, etc.) with live installed-app search, inline math, quick commands, and web fallback.
+- **Alt+Tab Switcher** — Native card switcher with real app icons and `1–9` / `Enter` / `Esc` navigation.
+- **Wallpapers & Adaptive Theming** — Live **Wallhaven** browser + **Wallpaper History** tab saving previously used wallpapers. Switching wallpapers automatically recolors pills and panels to match.
+- **System Controls & Bar Widgets** — Windows 11 Touch Keyboard (`TabTip.exe` + `ITipInvocation`), keyboard language switcher, Show Desktop, Night Light, Open-Meteo weather, Calendar, and Settings (`General` / `Quick` / `Widgets` / `About`).
 
 ---
 
@@ -52,39 +53,47 @@
 
 ---
 
-## Roadmap
+## Download & Setup (Recommended: Native Shell)
 
-- **v1.0 (Current):** Complete open-source shell replacement for Windows 11.
-- **v2.0 (Next):** Built-in Windows integration of [**Freefall**](https://github.com/walidboulanouar/freefall) — open-source voice + screen agent wired directly into the reserved `agent` Dynamic Pill state, a bar widget, and an overlay app.
+1. Download **`tishrin-native.exe`** from the [**latest GitHub Release**](https://github.com/thegamern94-art/tishrin/releases/latest).
+2. Double-click `tishrin-native.exe` — no installer, no WebView2, no admin rights required.
+3. Optional: enable **Launch at Windows startup** inside **Settings → General**.
+
+### Recovery
+If the stock Windows taskbar ever stays hidden after an abnormal termination:
+```powershell
+.\tishrin-native.exe --restore-taskbar
+```
 
 ---
 
-## Development
+## Build from Source
 
-**Prerequisites:** Windows 11, Node.js 20+, Rust (`stable-x86_64-pc-windows-msvc`), MSVC Build Tools, WebView2 Runtime (built into Windows 11).
+**Prerequisites:** Windows 11, Rust (`stable-x86_64-pc-windows-msvc`), MSVC Build Tools.
 
+### Native Shell (`native/` — recommended, ~22 MB RAM)
 ```powershell
-# Install frontend deps
-npm install
+cd native
+cargo build --release
+.\target\release\tishrin-native.exe
+```
 
-# Run frontend unit tests & build
+### Legacy Tauri Prototype (`src/` + `src-tauri/`)
+Requires Node.js 20+ and WebView2 Runtime:
+```powershell
+npm install
 npm test
 npm run build
-
-# Run Rust unit tests
 cd src-tauri
 cargo test
-
-# Launch in dev mode (or build release binary)
-npm run tauri dev
-npm run tauri build
 ```
 
-### Recovery
-If Windows taskbar ever stays hidden after an abnormal termination:
-```powershell
-.\tishrin.exe --restore-taskbar
-```
+---
+
+## Roadmap
+
+- **v2.0 (Current — Native Alpha):** Pure Rust Win32 + Direct2D/DirectWrite shell under 50 MB RAM with real CPU + GPU temps, live AI usage, Quick Controls, and animated mascot.
+- **Next:** Built-in Windows integration of [**Freefall**](https://github.com/walidboulanouar/freefall) — open-source voice + screen agent wired into the Dynamic Pill and overlay panel.
 
 ---
 

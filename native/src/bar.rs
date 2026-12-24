@@ -209,23 +209,67 @@ impl BarView {
                         total
                     }
                     "temp" => {
-                        let hottest = tel.as_ref().and_then(|t| t.temps.iter().map(|x| x.celsius).reduce(f32::max));
-                        let txt = hottest
-                            .map(|c| {
-                                if cfg.temperature_unit == "F" {
-                                    format!("{}°", (c * 1.8 + 32.0).round() as i32)
-                                } else {
-                                    format!("{}°", c.round() as i32)
+                        let cpu_t = tel.as_ref().and_then(|t| t.cpu_temp_c);
+                        let gpu_t = tel.as_ref().and_then(|t| t.gpu_temp_c);
+                        let fmt_t = |c: f32| {
+                            if cfg.temperature_unit == "F" {
+                                format!("{}°", (c * 1.8 + 32.0).round() as i32)
+                            } else {
+                                format!("{}°", c.round() as i32)
+                            }
+                        };
+                        let temp_col = |c: f32| {
+                            if c >= 80.0 {
+                                Color::ROSE
+                            } else if c >= 65.0 {
+                                Color::AMBER
+                            } else {
+                                Color::GOLD
+                            }
+                        };
+                        let mut parts: Vec<(&str, String, Color)> = Vec::new();
+                        if let Some(c) = cpu_t {
+                            parts.push(("CPU", fmt_t(c), temp_col(c)));
+                        }
+                        if let Some(g) = gpu_t {
+                            parts.push(("GPU", fmt_t(g), temp_col(g)));
+                        }
+                        let hovered = self.hover_id.as_deref() == Some("w:temp");
+                        if parts.is_empty() {
+                            let r = Rect::new(lx, pill_y, 44.0, pill_h);
+                            p.glass_pill(r, base, accent, accent2, hovered);
+                            p.draw_text("—", r, 11.5, 600, Color::GOLD, Align::Center, false);
+                            self.hits.push(HitRegion { rect: r, id: "w:temp".into(), tooltip: Some("Temperature".into()) });
+                            44.0
+                        } else {
+                            let mut total = 14.0;
+                            let mut segs: Vec<(&str, f32, String, f32, Color)> = Vec::new();
+                            for (i, (lbl, val, col)) in parts.into_iter().enumerate() {
+                                if i > 0 {
+                                    total += 12.0; // separator dot spacing
                                 }
-                            })
-                            .unwrap_or_else(|| "—".into());
-                        let tw = p.gfx.measure_text(&txt, 11.5, 600);
-                        let total = 16.0 + tw + 14.0;
-                        let r = Rect::new(lx, pill_y, total, pill_h);
-                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("w:temp"));
-                        p.draw_text(&txt, r, 11.5, 600, Color::GOLD, Align::Center, false);
-                        self.hits.push(HitRegion { rect: r, id: "w:temp".into(), tooltip: Some("Temperature".into()) });
-                        total
+                                let lw = p.gfx.measure_text(lbl, 10.0, 500);
+                                let vw = p.gfx.measure_text(&val, 11.5, 600);
+                                total += lw + 4.0 + vw;
+                                segs.push((lbl, lw, val, vw, col));
+                            }
+                            total += 14.0;
+                            let r = Rect::new(lx, pill_y, total, pill_h);
+                            p.glass_pill(r, base, accent, accent2, hovered);
+                            let mut cx = r.x + 14.0;
+                            for (i, (lbl, lw, val, vw, col)) in segs.into_iter().enumerate() {
+                                if i > 0 {
+                                    p.fill_circle(cx + 6.0, pill_y + pill_h / 2.0, 1.5, Color::INK3);
+                                    cx += 12.0;
+                                }
+                                p.draw_text(lbl, Rect::new(cx, pill_y, lw + 2.0, pill_h), 10.0, 500, Color::INK2, Align::Left, false);
+                                cx += lw + 4.0;
+                                p.draw_text(&val, Rect::new(cx, pill_y, vw + 2.0, pill_h), 11.5, 600, col, Align::Left, false);
+                                cx += vw;
+                            }
+                            self.hits.push(HitRegion { rect: r, id: "w:temp".into(), tooltip: Some("CPU & GPU temperature".into()) });
+                            total
+                        }
                     }
                     "weather" => {
                         let txt = weather
@@ -524,8 +568,9 @@ impl BarView {
                     .filter(|s| !s.is_empty())
                     .unwrap_or(&m.title);
                 let tw = p.gfx.measure_text(txt, 11.5, 500).min(280.0);
-                let mw = if cfg.mascot_enabled { 28.0 } else { 0.0 };
-                let cw = (mw + tw + 68.0).max(175.0);
+                let cov_w = if m.cover_data_url.is_some() { 26.0 } else { 0.0 };
+                let mw = if cfg.mascot_enabled { 27.0 } else { 0.0 };
+                let cw = (10.0 + cov_w + mw + tw + 34.0).max(165.0);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));
                 let mut cx = cr.x + 8.0;

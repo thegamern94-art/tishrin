@@ -8,6 +8,12 @@ pub fn get_media_state() -> MediaState {
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
     };
     use windows::Storage::Streams::{DataReader, InputStreamOptions};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+    // Ensure COM/WinRT apartment is initialized on worker threads (e.g. Tokio spawn_blocking).
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
 
     let empty = MediaState {
         active: false,
@@ -29,8 +35,34 @@ pub fn get_media_state() -> MediaState {
     let Ok(manager) = op.get() else {
         return empty;
     };
-    let Ok(session) = manager.GetCurrentSession() else {
-        return empty;
+
+    // Prefer a currently playing session over a paused "current" session (e.g. idle tab vs active music).
+    let session = {
+        let mut chosen = manager.GetCurrentSession().ok();
+        let is_playing = |s: &windows::Media::Control::GlobalSystemMediaTransportControlsSession| {
+            s.GetPlaybackInfo()
+                .ok()
+                .and_then(|i| i.PlaybackStatus().ok())
+                .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+                .unwrap_or(false)
+        };
+        if !chosen.as_ref().map(is_playing).unwrap_or(false) {
+            if let Ok(all) = manager.GetSessions() {
+                let count = all.Size().unwrap_or(0);
+                for i in 0..count {
+                    if let Ok(cand) = all.GetAt(i) {
+                        if is_playing(&cand) {
+                            chosen = Some(cand);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        match chosen {
+            Some(s) => s,
+            None => return empty,
+        }
     };
 
     let app_name = session
@@ -95,8 +127,10 @@ pub fn get_media_state() -> MediaState {
                         .map(|d| d.as_secs_f64())
                         .unwrap_or(0.0);
                     let updated_unix = (updated.UniversalTime as f64 / 10_000_000.0) - 11_644_473_600.0;
-                    let delta = (now_unix - updated_unix).clamp(0.0, 600.0);
-                    pos += delta;
+                    if updated_unix > 1_600_000_000.0 && now_unix >= updated_unix {
+                        let delta = (now_unix - updated_unix).clamp(0.0, 600.0);
+                        pos += delta;
+                    }
                 }
             }
             if end > 0.0 {
