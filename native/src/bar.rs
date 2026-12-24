@@ -712,7 +712,12 @@ impl BarView {
                     Color::WHITE.with_alpha(alpha),
                 );
                 p.pop_clip();
-                self.hits.push(HitRegion { rect: cr, id: "p:alerts".into(), tooltip: None });
+                let toast_id = if note.id.starts_with("upd:") {
+                    "p:about"
+                } else {
+                    "p:alerts"
+                };
+                self.hits.push(HitRegion { rect: cr, id: toast_id.into(), tooltip: None });
             } else if let Some(ref tm) = timer {
                 let m = tm.remaining_secs / 60;
                 let s = tm.remaining_secs % 60;

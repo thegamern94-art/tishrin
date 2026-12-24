@@ -1152,17 +1152,52 @@ impl PanelView {
                         let mb = if info.size_bytes > 0 { format!(" · {:.1} MB", info.size_bytes as f64 / 1_048_576.0) } else { String::new() };
                         (format!("New version {} available{mb}", info.tag), Color::SKY)
                     }
-                    crate::updater::UpdateStatus::Downloading(info) => (format!("Downloading {}…", info.tag), accent),
+                    crate::updater::UpdateStatus::Downloading { info, pct, downloaded_bytes } => {
+                        let mb_done = *downloaded_bytes as f64 / 1_048_576.0;
+                        let mb_tot = if info.size_bytes > 0 {
+                            format!(" / {:.1} MB", info.size_bytes as f64 / 1_048_576.0)
+                        } else {
+                            String::new()
+                        };
+                        (format!("Downloading {}… {pct}% ({mb_done:.1} MB{mb_tot})", info.tag), accent)
+                    }
                     crate::updater::UpdateStatus::Installing => ("Installing & restarting…".to_string(), Color::EMERALD),
                     crate::updater::UpdateStatus::Error(e) => (e.clone(), Color::ROSE),
                 };
                 p.draw_text(&status_txt, Rect::new(card.x + 16.0, card.y + 36.0, card.w - 32.0, 22.0), 11.5, 500, status_col, Align::Left, false);
 
-                let btn_y = card.y + 70.0;
+                if let crate::updater::UpdateStatus::Downloading { pct, .. } = &upd {
+                    let bar_r = Rect::new(card.x + 16.0, card.y + 62.0, card.w - 32.0, 6.0);
+                    p.fill_rounded(bar_r, 3.0, Color::rgba(255, 255, 255, 0.12));
+                    let fw = (bar_r.w * (*pct as f32 / 100.0)).max(6.0);
+                    p.fill_rounded(Rect::new(bar_r.x, bar_r.y, fw, bar_r.h), 3.0, Color::SKY);
+                }
+
+                let btn_y = card.y + 74.0;
+                let busy = matches!(
+                    upd,
+                    crate::updater::UpdateStatus::Checking
+                        | crate::updater::UpdateStatus::Downloading { .. }
+                        | crate::updater::UpdateStatus::Installing
+                );
                 let chk_r = Rect::new(card.x + 16.0, btn_y, 142.0, 32.0);
-                p.fill_rounded(chk_r, 16.0, Color::CARD_HOVER);
-                p.draw_text("Check for updates", chk_r, 11.5, 600, Color::WHITE, Align::Center, false);
-                self.hits.push(HitRegion { rect: chk_r, id: "upd:check".into(), tooltip: None });
+                p.fill_rounded(chk_r, 16.0, if busy { Color::CARD } else { Color::CARD_HOVER });
+                p.draw_text(
+                    if matches!(upd, crate::updater::UpdateStatus::Checking) {
+                        "Checking…"
+                    } else {
+                        "Check for updates"
+                    },
+                    chk_r,
+                    11.5,
+                    600,
+                    if busy { Color::INK3 } else { Color::WHITE },
+                    Align::Center,
+                    false,
+                );
+                if !busy {
+                    self.hits.push(HitRegion { rect: chk_r, id: "upd:check".into(), tooltip: None });
+                }
 
                 if let crate::updater::UpdateStatus::Available(info) = &upd {
                     let ins_r = Rect::new(card.x + 168.0, btn_y, 144.0, 32.0);

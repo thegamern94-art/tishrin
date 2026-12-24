@@ -15,9 +15,13 @@ pub fn list_bluetooth_devices() -> Vec<BluetoothDevice> {
 $bt = @(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue | Where-Object {
   $_.FriendlyName -and $_.FriendlyName -notmatch 'Enumerator|Adapter|Transport|Service|AVRCP|Generic|Protocol|Wireless Bluetooth'
 })
-$hid = @(Get-PnpDevice -Class HIDClass,XboxComposite -Status OK -ErrorAction SilentlyContinue | Where-Object {
-  $_.FriendlyName -match 'DualSense|Wireless Controller|PlayStation|DualShock|Xbox' -or
-  $_.InstanceId -match 'VID_054C&PID_0CE6|VID_054C&PID_0DF2|VID_054C&PID_09CC|VID_045E&PID_0B12|VID_045E&PID_0B13|VID_045E&PID_02FD|VID_045E&PID_02EA|VID_045E&PID_02E0|VID_045E&PID_028E'
+$hid = @(Get-PnpDevice -Class HIDClass -Status OK -ErrorAction SilentlyContinue | Where-Object {
+  $id = $_.InstanceId
+  $fn = $_.FriendlyName
+  $id -match '^USB\\VID_054C&PID_(0CE6|0DF2|09CC)' -or
+  $id -match '^USB\\VID_045E&PID_(0B12|0B13|02FD|02EA|02E0|028E)'
+} | Where-Object {
+  $_.FriendlyName -notmatch 'Synthetic|Virtual|Bus|Receiver|Root|ViGEm|Adapter'
 })
 $ep = @(Get-PnpDevice -Class AudioEndpoint -Status OK -ErrorAction SilentlyContinue)
 $hfp = @(Get-PnpDevice -Class System -Status OK -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'Hands-Free AG|Hands-Free' })
@@ -88,6 +92,10 @@ if ($res.Count -gt 0) { $res | ConvertTo-Json -Compress }
                 || low.contains("avrcp")
                 || low.contains("generic")
                 || low.contains("protocol")
+                || low.contains("synthetic")
+                || low.contains("virtual")
+                || low.contains("gamepad bus")
+                || id.to_ascii_lowercase().starts_with("swd\\")
                 || !seen.insert(low.clone())
             {
                 continue;

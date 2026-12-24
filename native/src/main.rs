@@ -619,7 +619,15 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 })
             });
             if let Some((id, cx, state)) = action {
-                if !handle_direct_bar_action(&state, &id) {
+                if id == "p:about" {
+                    HOST.with(|cell| {
+                        let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                        if let Some(h) = guard.as_mut() {
+                            h.panel.settings_tab = 3;
+                        }
+                    });
+                    open_panel_kind(PanelKind::Settings, cx);
+                } else if !handle_direct_bar_action(&state, &id) {
                     if let Some(pk) = id_to_panel(&id) {
                         open_panel_kind(pk, cx);
                     }

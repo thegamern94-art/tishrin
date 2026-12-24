@@ -402,12 +402,13 @@ impl AppState {
             });
         }
 
-        // Bluetooth audio headset watcher (8s — pops up AirPods/Soundcore-style card on connect + once at startup if connected)
+        // Bluetooth audio headset & controller watcher (8s — pops up only on genuine new connections)
         {
             let st = self.clone();
             self.rt.spawn(async move {
                 let mut tick = tokio::time::interval(Duration::from_secs(8));
                 let mut prev_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+                let mut initialized = false;
                 loop {
                     tick.tick().await;
                     let devs = tokio::task::spawn_blocking(bluetooth::devices::list_bluetooth_devices)
@@ -416,15 +417,19 @@ impl AppState {
                     let mut newly_connected: Option<BluetoothDevice> = None;
                     let cur_ids: std::collections::HashSet<String> =
                         devs.iter().map(|d| d.id.clone()).collect();
-                    for d in &devs {
-                        let popup_kind = matches!(
-                            d.category.as_str(),
-                            "audio" | "controller_ps5" | "controller_xbox"
-                        );
-                        if popup_kind && !prev_ids.contains(&d.id) {
-                            newly_connected = Some(d.clone());
-                            break;
+                    if initialized {
+                        for d in &devs {
+                            let popup_kind = matches!(
+                                d.category.as_str(),
+                                "audio" | "controller_ps5" | "controller_xbox"
+                            );
+                            if popup_kind && !prev_ids.contains(&d.id) {
+                                newly_connected = Some(d.clone());
+                                break;
+                            }
                         }
+                    } else {
+                        initialized = true;
                     }
                     prev_ids = cur_ids;
                     {
@@ -463,7 +468,7 @@ impl AppState {
                 if matches!(
                     d.update_status,
                     crate::updater::UpdateStatus::Checking
-                        | crate::updater::UpdateStatus::Downloading(_)
+                        | crate::updater::UpdateStatus::Downloading { .. }
                         | crate::updater::UpdateStatus::Installing
                 ) {
                     return;
@@ -514,7 +519,11 @@ impl AppState {
                 let mut d = st.data.lock().unwrap();
                 match d.update_status.clone() {
                     crate::updater::UpdateStatus::Available(info) => {
-                        d.update_status = crate::updater::UpdateStatus::Downloading(info.clone());
+                        d.update_status = crate::updater::UpdateStatus::Downloading {
+                            info: info.clone(),
+                            pct: 0,
+                            downloaded_bytes: 0,
+                        };
                         info
                     }
                     _ => return,
@@ -522,7 +531,19 @@ impl AppState {
             };
             st.notify_redraw();
 
-            match crate::updater::download_update_binary(&info).await {
+            let st_prog = st.clone();
+            let info_prog = info.clone();
+            match crate::updater::download_update_binary(&info, move |pct, bytes| {
+                st_prog.data.lock().unwrap().update_status =
+                    crate::updater::UpdateStatus::Downloading {
+                        info: info_prog.clone(),
+                        pct,
+                        downloaded_bytes: bytes,
+                    };
+                st_prog.notify_redraw();
+            })
+            .await
+            {
                 Ok(pending) => {
                     st.data.lock().unwrap().update_status = crate::updater::UpdateStatus::Installing;
                     st.notify_redraw();
