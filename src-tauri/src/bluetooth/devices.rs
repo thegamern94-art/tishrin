@@ -12,16 +12,17 @@ pub fn list_bluetooth_devices() -> Vec<BluetoothDevice> {
     #[cfg(windows)]
     {
         let script = r#"
-$bt = @(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue)
+$bt = @(Get-PnpDevice -Class Bluetooth -Status OK -ErrorAction SilentlyContinue | Where-Object {
+  $_.FriendlyName -and $_.FriendlyName -notmatch 'Enumerator|Adapter|Transport|Service|AVRCP|Generic|Protocol|Wireless Bluetooth'
+})
+if ($bt.Count -eq 0) { exit 0 }
 $ep = @(Get-PnpDevice -Class AudioEndpoint -Status OK -ErrorAction SilentlyContinue)
 $hfp = @(Get-PnpDevice -Class System -Status OK -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'Hands-Free AG|Hands-Free' })
 $res = @()
 foreach ($d in $bt) {
   $n = $d.FriendlyName
-  if (-not $n) { continue }
   $conn = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName '{83DA6326-97A6-4088-9453-A1923F573B29} 15' -ErrorAction SilentlyContinue).Data
   if ($conn -ne $true) {
-    # Fallback: check if matching AudioEndpoint (e.g. "Headphones (soundcore R60i NC)") is connected!
     $epMatch = $ep | Where-Object { $_.FriendlyName -like "*$n*" } | Select-Object -First 1
     if ($epMatch) {
       $epConn = (Get-PnpDeviceProperty -InstanceId $epMatch.InstanceId -KeyName '{83DA6326-97A6-4088-9453-A1923F573B29} 15' -ErrorAction SilentlyContinue).Data
