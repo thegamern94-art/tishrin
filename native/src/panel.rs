@@ -179,12 +179,30 @@ impl PanelView {
             _ => (wp_accent, wp_accent2, wp_accent),
         };
 
+        let (bd_key, bd_bytes) = {
+            let d = state.data.lock().unwrap();
+            (d.backdrop_key.clone(), d.backdrop_bytes.clone())
+        };
+        let backdrop = bd_bytes.and_then(|bytes| {
+            let key = format!("bd:{bd_key}");
+            self.surface.get_or_load_bytes(&key, &bytes).map(|bmp| crate::gfx::Backdrop {
+                bmp,
+                origin_x: self.x as f32,
+                origin_y: self.y as f32,
+                screen_w: sw as f32,
+                screen_h: sh as f32,
+                bmp_w: 480.0,
+                bmp_h: 270.0,
+            })
+        });
+
         self.surface.begin();
         let rt = self.surface.rt.clone();
         {
             let mut p = Painter {
                 rt: &rt,
                 gfx,
+                backdrop,
             };
             p.glass_panel(Rect::new(0.0, 0.0, pw as f32, ph as f32), 22.0, base, panel_g1, panel_g2);
 

@@ -76,6 +76,8 @@ pub struct SharedData {
     pub history_items: Vec<WallpaperEntry>,
     pub wallpaper_tab: usize, // 0 = Wallhaven, 1 = History
     pub status_note: String,
+    pub backdrop_key: String,
+    pub backdrop_bytes: Option<Vec<u8>>,
     pub bar_hwnd: isize,
     pub panel_hwnd: isize,
     pub switcher_hwnd: isize,
@@ -120,6 +122,8 @@ impl AppState {
                 history_items: Vec::new(),
                 wallpaper_tab: 0,
                 status_note: String::new(),
+                backdrop_key: String::new(),
+                backdrop_bytes: None,
                 bar_hwnd: 0,
                 panel_hwnd: 0,
                 switcher_hwnd: 0,
@@ -301,6 +305,22 @@ impl AppState {
             });
         }
 
+        // Build initial frosted wallpaper backdrop for true Apple Liquid Glass refraction
+        {
+            let st = self.clone();
+            self.rt.spawn_blocking(move || {
+                if let Some(p) = theme::palette::get_active_wallpaper_path() {
+                    if let Some(bytes) = build_frosted_backdrop(&p) {
+                        let mut d = st.data.lock().unwrap();
+                        d.backdrop_key = p;
+                        d.backdrop_bytes = Some(bytes);
+                        drop(d);
+                        st.notify_redraw();
+                    }
+                }
+            });
+        }
+
         // Wallpaper watcher (10s)
         {
             let st = self.clone();
@@ -312,15 +332,27 @@ impl AppState {
                     let changed = st.data.lock().unwrap().theme.wallpaper_path != cur;
                     if changed {
                         if let Some(p) = cur {
+                            let p2 = p.clone();
+                            let p3 = p.clone();
                             let pal = tokio::task::spawn_blocking(move || {
-                                theme::palette::extract_palette_from_path(&p)
+                                theme::palette::extract_palette_from_path(&p2)
                             })
                             .await
                             .ok();
-                            if let Some(pal) = pal {
-                                st.data.lock().unwrap().theme = pal;
-                                st.notify_redraw();
+                            let backdrop = tokio::task::spawn_blocking(move || build_frosted_backdrop(&p3))
+                                .await
+                                .ok()
+                                .flatten();
+                            let mut d = st.data.lock().unwrap();
+                            if let Some(new_pal) = pal {
+                                d.theme = new_pal;
                             }
+                            if let Some(bytes) = backdrop {
+                                d.backdrop_key = p;
+                                d.backdrop_bytes = Some(bytes);
+                            }
+                            drop(d);
+                            st.notify_redraw();
                         }
                     }
                 }
@@ -549,6 +581,31 @@ impl AppState {
             st.notify_redraw();
         });
     }
+}
+
+pub fn build_frosted_backdrop(path: &str) -> Option<Vec<u8>> {
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        return None;
+    }
+    let img = image::open(p).ok()?;
+    let small = img.resize_to_fill(480, 270, image::imageops::FilterType::Triangle);
+    let blurred = image::imageops::blur(&small, 11.5);
+    let mut rgb = image::DynamicImage::ImageRgba8(blurred).to_rgb8();
+    // Slight saturation boost so frosted liquid glass matches vibrant wallpaper hues
+    for px in rgb.pixels_mut() {
+        let r = px[0] as f32;
+        let g = px[1] as f32;
+        let b = px[2] as f32;
+        let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        let sat = 1.32;
+        px[0] = (lum + (r - lum) * sat).clamp(0.0, 255.0) as u8;
+        px[1] = (lum + (g - lum) * sat).clamp(0.0, 255.0) as u8;
+        px[2] = (lum + (b - lum) * sat).clamp(0.0, 255.0) as u8;
+    }
+    let mut out = std::io::Cursor::new(Vec::new());
+    rgb.write_to(&mut out, image::ImageFormat::Jpeg).ok()?;
+    Some(out.into_inner())
 }
 
 pub fn format_compact_tokens(n: u64) -> String {

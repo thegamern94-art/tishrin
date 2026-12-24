@@ -58,12 +58,30 @@ impl SwitcherView {
         let accent = Color::from_hex(&pal.accent, 1.0);
         let accent2 = Color::from_hex(&pal.accent2, 1.0);
 
+        let (bd_key, bd_bytes) = {
+            let d = state.data.lock().unwrap();
+            (d.backdrop_key.clone(), d.backdrop_bytes.clone())
+        };
+        let backdrop = bd_bytes.and_then(|bytes| {
+            let key = format!("bd:{bd_key}");
+            self.surface.get_or_load_bytes(&key, &bytes).map(|bmp| crate::gfx::Backdrop {
+                bmp,
+                origin_x: (sw as f32 - total_w) / 2.0,
+                origin_y: (sh as f32 - total_h) / 2.0,
+                screen_w: sw as f32,
+                screen_h: sh as f32,
+                bmp_w: 480.0,
+                bmp_h: 270.0,
+            })
+        });
+
         self.surface.begin();
         let rt = self.surface.rt.clone();
         {
             let mut p = Painter {
                 rt: &rt,
                 gfx,
+                backdrop,
             };
             p.glass_panel(Rect::new(0.0, 0.0, total_w, total_h), 22.0, base, accent, accent2);
             for (i, w) in self.windows.iter().enumerate() {

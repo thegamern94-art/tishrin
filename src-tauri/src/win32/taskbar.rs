@@ -43,6 +43,69 @@ fn set_taskbar_autohide_state(autohide: bool) {
 }
 
 #[cfg(windows)]
+pub fn is_fullscreen_foreground(screen_w: i32, screen_h: i32) -> bool {
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+    };
+
+    unsafe {
+        if let Ok(state) = SHQueryUserNotificationState() {
+            if state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE {
+                return true;
+            }
+        }
+
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() || !IsWindowVisible(fg).as_bool() || IsIconic(fg).as_bool() {
+            return false;
+        }
+        // Ignore our own shell windows
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid == GetCurrentProcessId() {
+            return false;
+        }
+        // Ignore tool windows / floating overlays
+        let ex = GetWindowLongW(fg, GWL_EXSTYLE) as u32;
+        if (ex & WS_EX_TOOLWINDOW.0) != 0 {
+            return false;
+        }
+        // Ignore Windows desktop/shell host windows
+        let mut cls_buf = [0u16; 128];
+        let len = GetClassNameW(fg, &mut cls_buf);
+        if len > 0 {
+            let cls = String::from_utf16_lossy(&cls_buf[..len as usize]);
+            if matches!(
+                cls.as_str(),
+                "Progman"
+                    | "WorkerW"
+                    | "Shell_TrayWnd"
+                    | "Shell_SecondaryTrayWnd"
+                    | "Windows.UI.Core.CoreWindow"
+            ) {
+                return false;
+            }
+        }
+        let mut rc = RECT::default();
+        if GetWindowRect(fg, &mut rc).is_err() {
+            return false;
+        }
+        // Borderless-fullscreen or exclusive fullscreen window covering the primary monitor
+        rc.left <= 0 && rc.top <= 0 && rc.right >= screen_w && rc.bottom >= screen_h
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_fullscreen_foreground(_screen_w: i32, _screen_h: i32) -> bool {
+    false
+}
+
+#[cfg(windows)]
 pub fn reclaim_work_area(position: &str, height_px: i32) {
     unsafe {
         let (screen_w, screen_h) = primary_screen_size();

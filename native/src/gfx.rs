@@ -443,9 +443,21 @@ unsafe fn create_dib(hdc: HDC, w: i32, h: i32) -> Result<HBITMAP, String> {
 }
 
 // High-level drawing helpers
+#[derive(Clone)]
+pub struct Backdrop {
+    pub bmp: ID2D1Bitmap,
+    pub origin_x: f32,
+    pub origin_y: f32,
+    pub screen_w: f32,
+    pub screen_h: f32,
+    pub bmp_w: f32,
+    pub bmp_h: f32,
+}
+
 pub struct Painter<'a> {
     pub rt: &'a ID2D1DCRenderTarget,
     pub gfx: &'a mut GfxContext,
+    pub backdrop: Option<Backdrop>,
 }
 
 impl<'a> Painter<'a> {
@@ -481,8 +493,22 @@ impl<'a> Painter<'a> {
         self.glass_pill_lit(r, base, glow1, glow2, if hovered { 1.0 } else { 0.0 }, None);
     }
 
-    /// Apple Liquid Glass capsule with vivid dual-hue internal glow, top specular sheen,
-    /// bottom curved refraction bounce, crisp Fresnel dual rim, and cursor-reactive spotlight.
+    fn draw_backdrop_slice(&self, r: Rect, rad: f32) {
+        let Some(ref bd) = self.backdrop else {
+            return;
+        };
+        let sw = bd.screen_w.max(1.0);
+        let sh = bd.screen_h.max(1.0);
+        let sx = ((bd.origin_x + r.x) / sw * bd.bmp_w).clamp(0.0, bd.bmp_w - 1.0);
+        let sy = ((bd.origin_y + r.y) / sh * bd.bmp_h).clamp(0.0, bd.bmp_h - 1.0);
+        let sx2 = ((bd.origin_x + r.x + r.w) / sw * bd.bmp_w).clamp(sx + 1.0, bd.bmp_w);
+        let sy2 = ((bd.origin_y + r.y + r.h) / sh * bd.bmp_h).clamp(sy + 1.0, bd.bmp_h);
+        self.draw_bitmap_rounded_src(&bd.bmp, Rect::new(sx, sy, sx2 - sx, sy2 - sy), r, rad);
+    }
+
+    /// Apple Liquid Glass capsule with real frosted wallpaper refraction behind it,
+    /// vivid dual-hue internal glow, top specular sheen, bottom bounce, Fresnel dual rim,
+    /// and cursor-reactive spotlight.
     pub fn glass_pill_lit(
         &self,
         r: Rect,
@@ -494,8 +520,10 @@ impl<'a> Painter<'a> {
     ) {
         let rad = r.h / 2.0;
         let hm = hover_mix.clamp(0.0, 1.0);
-        // Translucent frosted obsidian glass base
-        self.fill_rounded(r, rad, base.with_alpha(0.76 + hm * 0.08));
+        // Real Gaussian-blurred desktop wallpaper slice aligned to this pill's screen coordinates
+        self.draw_backdrop_slice(r, rad);
+        // Translucent frosted obsidian glass tint (rich contrast, zero sharp text bleed-through)
+        self.fill_rounded(r, rad, base.with_alpha(0.68 + hm * 0.06));
         // Vivid dual-hue ambient glows
         self.draw_radial_glow(
             r,
@@ -504,7 +532,7 @@ impl<'a> Painter<'a> {
             r.y + r.h * 0.55,
             r.w * 0.62,
             r.h * 1.65,
-            glow1.with_alpha(0.32 + hm * 0.14),
+            glow1.with_alpha(0.28 + hm * 0.12),
         );
         self.draw_radial_glow(
             r,
@@ -513,7 +541,7 @@ impl<'a> Painter<'a> {
             r.y + r.h * 0.45,
             r.w * 0.58,
             r.h * 1.55,
-            glow2.with_alpha(0.28 + hm * 0.12),
+            glow2.with_alpha(0.24 + hm * 0.10),
         );
         // Top liquid specular highlight sheen
         self.draw_linear_sheen(
@@ -521,7 +549,7 @@ impl<'a> Painter<'a> {
             rad,
             r.y,
             r.y + r.h * 0.52,
-            Color::rgba(255, 255, 255, 0.16 + hm * 0.08),
+            Color::rgba(255, 255, 255, 0.18 + hm * 0.08),
             Color::rgba(255, 255, 255, 0.0),
         );
         // Bottom curved internal bounce glow
@@ -531,7 +559,7 @@ impl<'a> Painter<'a> {
             r.y + r.h * 0.72,
             r.y + r.h,
             Color::rgba(255, 255, 255, 0.0),
-            Color::rgba(255, 255, 255, 0.07 + hm * 0.05),
+            Color::rgba(255, 255, 255, 0.08 + hm * 0.05),
         );
         // Cursor-reactive liquid spotlight gliding under the mouse
         if let Some(cx) = cursor_x {
@@ -543,7 +571,7 @@ impl<'a> Painter<'a> {
                     r.y + r.h * 0.35,
                     (r.h * 1.6).max(46.0),
                     r.h * 1.3,
-                    Color::rgba(255, 255, 255, 0.22 * (0.4 + hm * 0.6)),
+                    Color::rgba(255, 255, 255, 0.24 * (0.4 + hm * 0.6)),
                 );
             }
         }
@@ -551,28 +579,31 @@ impl<'a> Painter<'a> {
         self.stroke_rounded(
             Rect::new(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0),
             (rad - 0.5).max(1.0),
-            Color::rgba(255, 255, 255, 0.20 + hm * 0.20),
+            Color::rgba(255, 255, 255, 0.22 + hm * 0.20),
             1.0,
         );
         self.stroke_rounded(
             Rect::new(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0),
             (rad - 1.5).max(1.0),
-            Color::rgba(255, 255, 255, 0.06 + hm * 0.06),
+            Color::rgba(255, 255, 255, 0.07 + hm * 0.06),
             0.75,
         );
     }
 
     pub fn glass_panel(&self, r: Rect, rad: f32, base: Color, glow1: Color, glow2: Color) {
-        self.fill_rounded(r, rad, base.with_alpha(0.86));
-        self.draw_radial_glow(r, rad, r.x + r.w * 0.14, r.y + r.h * 0.18, r.w * 0.92, r.h * 0.58, glow1.with_alpha(0.30));
+        // Real Gaussian-blurred desktop wallpaper slice aligned to this panel's screen coordinates
+        self.draw_backdrop_slice(r, rad);
+        // Rich obsidian frosted tint prevents sharp text from windows behind bleeding through
+        self.fill_rounded(r, rad, base.with_alpha(0.76));
+        self.draw_radial_glow(r, rad, r.x + r.w * 0.14, r.y + r.h * 0.18, r.w * 0.92, r.h * 0.58, glow1.with_alpha(0.32));
         self.draw_radial_glow(r, rad, r.x + r.w * 0.88, r.y + r.h * 0.82, r.w * 0.92, r.h * 0.62, glow2.with_alpha(0.24));
         // Top specular glass highlight fading into translucent obsidian
         self.draw_linear_sheen(
             r,
             rad,
             r.y,
-            r.y + r.h * 0.24,
-            Color::rgba(255, 255, 255, 0.11),
+            r.y + r.h * 0.22,
+            Color::rgba(255, 255, 255, 0.12),
             Color::rgba(255, 255, 255, 0.0),
         );
         // Subtle inner bottom rim bounce
@@ -582,19 +613,19 @@ impl<'a> Painter<'a> {
             r.y + r.h * 0.84,
             r.y + r.h,
             Color::rgba(255, 255, 255, 0.0),
-            glow1.with_alpha(0.08),
+            glow1.with_alpha(0.10),
         );
         // Crisp Fresnel glass border
         self.stroke_rounded(
             Rect::new(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0),
             rad - 0.5,
-            Color::rgba(255, 255, 255, 0.20),
+            Color::rgba(255, 255, 255, 0.22),
             1.0,
         );
         self.stroke_rounded(
             Rect::new(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0),
             rad - 1.5,
-            Color::rgba(255, 255, 255, 0.06),
+            Color::rgba(255, 255, 255, 0.07),
             0.75,
         );
     }
@@ -903,6 +934,50 @@ impl<'a> Painter<'a> {
                 1.0,
                 D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                 None,
+            );
+        }
+    }
+
+    pub fn draw_bitmap_rounded_src(&self, bmp: &ID2D1Bitmap, src: Rect, dst: Rect, rad: f32) {
+        unsafe {
+            let rr = D2D1_ROUNDED_RECT {
+                rect: dst.to_d2d(),
+                radiusX: rad,
+                radiusY: rad,
+            };
+            let src_d2d = src.to_d2d();
+            if let Ok(geom) = self.gfx.d2d.CreateRoundedRectangleGeometry(&rr) {
+                if let Ok(layer) = self.rt.CreateLayer(None) {
+                    let mask: windows::Win32::Graphics::Direct2D::ID2D1Geometry =
+                        windows::core::Interface::cast(&geom).unwrap();
+                    let params = windows::Win32::Graphics::Direct2D::D2D1_LAYER_PARAMETERS {
+                        contentBounds: dst.to_d2d(),
+                        geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
+                        maskAntialiasMode: windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        maskTransform: windows::Foundation::Numerics::Matrix3x2::identity(),
+                        opacity: 1.0,
+                        opacityBrush: std::mem::ManuallyDrop::new(None),
+                        layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS_NONE,
+                    };
+                    self.rt.PushLayer(&params, &layer);
+                    self.rt.DrawBitmap(
+                        bmp,
+                        Some(&dst.to_d2d()),
+                        1.0,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        Some(&src_d2d),
+                    );
+                    self.rt.PopLayer();
+                    std::mem::ManuallyDrop::into_inner(params.geometricMask);
+                    return;
+                }
+            }
+            self.rt.DrawBitmap(
+                bmp,
+                Some(&dst.to_d2d()),
+                1.0,
+                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                Some(&src_d2d),
             );
         }
     }

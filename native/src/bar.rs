@@ -176,12 +176,31 @@ impl BarView {
         // Fetch any missing dock icons lazily (cached in state)
         let dock = build_dock(state, &pins, &wins);
 
+        let (bd_key, bd_bytes) = {
+            let d = state.data.lock().unwrap();
+            (d.backdrop_key.clone(), d.backdrop_bytes.clone())
+        };
+        let sh = crate::win32::taskbar::primary_screen_size().1;
+        let backdrop = bd_bytes.and_then(|bytes| {
+            let key = format!("bd:{bd_key}");
+            self.surface.get_or_load_bytes(&key, &bytes).map(|bmp| crate::gfx::Backdrop {
+                bmp,
+                origin_x: x as f32,
+                origin_y: y as f32,
+                screen_w: w as f32,
+                screen_h: sh as f32,
+                bmp_w: 480.0,
+                bmp_h: 270.0,
+            })
+        });
+
         self.surface.begin();
         let rt = self.surface.rt.clone();
         {
             let mut p = Painter {
                 rt: &rt,
                 gfx,
+                backdrop,
             };
 
             // ==================== LEFT PILLS ====================

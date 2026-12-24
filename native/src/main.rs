@@ -91,7 +91,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, LoadCursorW, PostQuitMessage,
     RegisterClassW, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, CW_USEDEFAULT,
-    IDC_ARROW, MSG, SW_HIDE, SW_SHOW, WM_ACTIVATE, WM_CHAR, WM_DESTROY, WM_KEYDOWN,
+    IDC_ARROW, MSG, SW_HIDE, SW_SHOW, SW_SHOWNA, WM_ACTIVATE, WM_CHAR, WM_DESTROY, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -119,6 +119,8 @@ struct UiHost {
     timer_accum: f32,
     trim_accum: f32,
     panel_refresh_accum: f32,
+    fullscreen_accum: f32,
+    fullscreen_hidden: bool,
 }
 
 thread_local! {
@@ -289,6 +291,8 @@ fn main() {
                 timer_accum: 0.0,
                 trim_accum: 0.0,
                 panel_refresh_accum: 0.0,
+                fullscreen_accum: 0.0,
+                fullscreen_hidden: false,
             });
         });
 
@@ -425,8 +429,10 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             LRESULT(0)
         }
         WM_TIMER => {
-            let mut need_bar = true;
+            let mut need_bar = false;
             let mut need_panel_redraw = false;
+            let mut fs_change: Option<(HWND, bool)> = None;
+            let mut close_for_fs = false;
             HOST.with(|cell| {
                 let Ok(mut guard) = cell.try_borrow_mut() else { return };
                 if let Some(h) = guard.as_mut() {
@@ -436,6 +442,26 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                         .as_secs_f32()
                         .clamp(0.001, 0.05);
                     h.last_frame = now;
+
+                    // Auto-hide over fullscreen & borderless-fullscreen games/videos (check 4x/sec)
+                    h.fullscreen_accum += dt;
+                    if h.fullscreen_accum >= 0.25 {
+                        h.fullscreen_accum = 0.0;
+                        let is_fs = win32::taskbar::is_fullscreen_foreground(h.screen_w, h.screen_h);
+                        if is_fs != h.fullscreen_hidden {
+                            h.fullscreen_hidden = is_fs;
+                            fs_change = Some((h.bar_hwnd, is_fs));
+                            if is_fs && h.panel.kind != PanelKind::None {
+                                close_for_fs = true;
+                            }
+                        }
+                    }
+
+                    // While gaming fullscreen, skip ALL rendering so games get 100% of CPU/GPU
+                    if h.fullscreen_hidden {
+                        return;
+                    }
+
                     h.bar.dt = dt;
                     h.bar.anim_t += dt;
 
@@ -481,6 +507,12 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     need_bar = true;
                 }
             });
+            if close_for_fs {
+                close_panel();
+            }
+            if let Some((hwnd, hide)) = fs_change {
+                let _ = ShowWindow(hwnd, if hide { SW_HIDE } else { SW_SHOWNA });
+            }
             if need_bar {
                 render_bar();
             }
