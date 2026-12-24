@@ -161,9 +161,23 @@ impl PanelView {
         self.hits.clear();
 
         let pal: ThemePalette = state.data.lock().unwrap().theme.clone();
-        let base = Color::from_hex(&pal.base, 0.96);
-        let accent = Color::from_hex(&pal.accent, 1.0);
-        let accent2 = Color::from_hex(&pal.accent2, 1.0);
+        let base = Color::from_hex(&pal.base, 0.90);
+        let wp_accent = Color::from_hex(&pal.accent, 1.0);
+        let wp_accent2 = Color::from_hex(&pal.accent2, 1.0);
+        // Signature vivid Oriel liquid-glass glow pair per widget card
+        let (panel_g1, panel_g2, accent) = match self.kind {
+            PanelKind::AiUsage => (Color::rgb(36, 136, 255), Color::rgb(126, 194, 255), Color::rgb(56, 152, 255)),
+            PanelKind::Cpu => (Color::rgb(109, 124, 255), Color::rgb(158, 107, 255), Color::rgb(120, 132, 255)),
+            PanelKind::Gpu => (Color::rgb(56, 189, 248), Color::rgb(34, 211, 238), Color::rgb(72, 206, 255)),
+            PanelKind::Memory => (Color::rgb(245, 200, 82), Color::rgb(224, 163, 61), Color::rgb(245, 208, 97)),
+            PanelKind::Network => (Color::rgb(52, 211, 153), Color::rgb(56, 189, 248), Color::rgb(52, 211, 153)),
+            PanelKind::Temp => (Color::rgb(245, 158, 11), Color::rgb(251, 113, 133), Color::rgb(249, 173, 56)),
+            PanelKind::Disk => (Color::rgb(249, 115, 22), Color::rgb(224, 122, 71), Color::rgb(249, 130, 52)),
+            PanelKind::QuickControls | PanelKind::AudioOutputs => {
+                (Color::rgb(249, 223, 104), Color::rgb(183, 243, 107), Color::rgb(249, 223, 104))
+            }
+            _ => (wp_accent, wp_accent2, wp_accent),
+        };
 
         self.surface.begin();
         let rt = self.surface.rt.clone();
@@ -172,7 +186,7 @@ impl PanelView {
                 rt: &rt,
                 gfx,
             };
-            p.glass_panel(Rect::new(0.0, 0.0, pw as f32, ph as f32), 22.0, base, accent, accent2);
+            p.glass_panel(Rect::new(0.0, 0.0, pw as f32, ph as f32), 22.0, base, panel_g1, panel_g2);
 
             match self.kind {
                 PanelKind::AiUsage => self.draw_ai_usage(&mut p, state, pw as f32, ph as f32),
@@ -928,18 +942,29 @@ impl PanelView {
             let col = (i % cols) as f32;
             let row = (i / cols) as f32;
             let r = Rect::new(18.0 + col * (tw + gap), 54.0 + row * (th + gap), tw, th);
+            let hit_id = format!("wp:{}|{}", item.id, item.full_url);
+            let hov = self.hover_id.as_deref() == Some(hit_id.as_str());
             p.fill_rounded(r, 12.0, Color::CARD);
             if item.thumb_url.starts_with("data:") {
                 if let Some(bmp) = self.surface.get_or_load_data_url(&format!("wp:{}", item.id), &item.thumb_url) {
                     p.draw_bitmap_rounded(&bmp, r, 12.0);
+                    if hov {
+                        p.fill_rounded(Rect::new(r.x, r.y + r.h - 24.0, r.w, 24.0), 8.0, Color::rgba(0, 0, 0, 0.62));
+                        p.draw_text(&item.title, Rect::new(r.x + 8.0, r.y + r.h - 24.0, r.w - 16.0, 24.0), 9.5, 500, Color::WHITE, Align::Center, false);
+                    }
                 }
             } else {
-                p.draw_text(&item.title, r, 10.5, 400, Color::INK2, Align::Center, true);
+                p.draw_text("Loading preview…", r, 10.0, 500, Color::INK3, Align::Center, false);
             }
-            p.stroke_rounded(r, 12.0, Color::rgba(255, 255, 255, 0.14), 1.0);
+            p.stroke_rounded(
+                r,
+                12.0,
+                if hov { accent.with_alpha(0.95) } else { Color::rgba(255, 255, 255, 0.16) },
+                if hov { 2.0 } else { 1.0 },
+            );
             self.hits.push(HitRegion {
                 rect: r,
-                id: format!("wp:{}|{}", item.id, item.full_url),
+                id: hit_id,
                 tooltip: Some(item.title.clone()),
             });
         }

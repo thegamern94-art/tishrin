@@ -79,14 +79,13 @@ pub fn power_action(action: &str) -> Result<(), String> {
                 {
                     let tabtip = r"C:\Program Files\Common Files\microsoft shared\ink\TabTip.exe";
                     if std::path::Path::new(tabtip).exists() {
-                        // Start TabTip host if not running, then toggle modern Windows 11 Touch Keyboard via ITipInvocation
-                        let _ = Command::new(tabtip).spawn();
-                        unsafe {
+                        // Spawn toggle off the UI thread so the 120 FPS bar never stalls waiting for TabTip COM startup.
+                        std::thread::spawn(move || {
                             use windows::core::{GUID, HRESULT};
                             use windows::Win32::Foundation::HWND;
                             use windows::Win32::System::Com::{
                                 CoCreateInstance, CoInitializeEx, CLSCTX_LOCAL_SERVER,
-                                COINIT_MULTITHREADED,
+                                COINIT_APARTMENTTHREADED,
                             };
                             use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
 
@@ -105,29 +104,47 @@ pub fn power_action(action: &str) -> Result<(), String> {
                             const IID_TIP_INVOCATION: GUID =
                                 GUID::from_u128(0x37c994e7_432b_4834_a2f7_dce1f13b834b);
 
-                            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-                            if let Ok(obj) = CoCreateInstance::<_, windows::core::IUnknown>(
-                                &CLSID_UIHOST,
-                                None,
-                                CLSCTX_LOCAL_SERVER,
-                            ) {
-                                let mut raw_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-                                if windows::core::Interface::query(
-                                    &obj,
-                                    &IID_TIP_INVOCATION,
-                                    &mut raw_ptr,
-                                )
-                                .is_ok()
-                                    && !raw_ptr.is_null()
-                                {
-                                    let tip = raw_ptr as *mut RawTip;
-                                    let _ = ((*(*tip).vtbl).toggle)(raw_ptr, GetDesktopWindow());
-                                    let rel: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
-                                        std::mem::transmute((*(*tip).vtbl)._iu[2]);
-                                    rel(raw_ptr);
+                            unsafe {
+                                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                                let mut invoked = false;
+                                // First attempt works instantly when TabTip.exe is already registered.
+                                for attempt in 0..14 {
+                                    if let Ok(obj) = CoCreateInstance::<_, windows::core::IUnknown>(
+                                        &CLSID_UIHOST,
+                                        None,
+                                        CLSCTX_LOCAL_SERVER,
+                                    ) {
+                                        let mut raw_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+                                        if windows::core::Interface::query(
+                                            &obj,
+                                            &IID_TIP_INVOCATION,
+                                            &mut raw_ptr,
+                                        )
+                                        .is_ok()
+                                            && !raw_ptr.is_null()
+                                        {
+                                            let tip = raw_ptr as *mut RawTip;
+                                            let hr = ((*(*tip).vtbl).toggle)(raw_ptr, GetDesktopWindow());
+                                            let rel: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 =
+                                                std::mem::transmute((*(*tip).vtbl)._iu[2]);
+                                            rel(raw_ptr);
+                                            if hr.is_ok() {
+                                                invoked = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if attempt == 0 {
+                                        let _ = Command::new(tabtip).spawn();
+                                    }
+                                    std::thread::sleep(std::time::Duration::from_millis(85));
+                                }
+                                // Final fallback: run TabTip.exe directly (never falls back to legacy osk.exe when TabTip exists).
+                                if !invoked {
+                                    let _ = Command::new(tabtip).spawn();
                                 }
                             }
-                        }
+                        });
                     } else {
                         launch_target("osk.exe")?;
                     }

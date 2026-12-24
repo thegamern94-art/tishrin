@@ -22,6 +22,11 @@ pub struct BarView {
     pub text_fade: f32,
     pub marquee_t: f32,
     pub pill_animating: bool,
+    pub mouse_x: f32,
+    pub mouse_in_bar: bool,
+    pub dock_wave_mix: f32,
+    pub dock_scales: Vec<f32>,
+    pub dock_w: f32,
 }
 
 #[derive(Clone)]
@@ -47,6 +52,11 @@ impl BarView {
             text_fade: 1.0,
             marquee_t: 0.0,
             pill_animating: false,
+            mouse_x: -1000.0,
+            mouse_in_bar: false,
+            dock_wave_mix: 0.0,
+            dock_scales: Vec::new(),
+            dock_w: 200.0,
         })
     }
 
@@ -552,54 +562,105 @@ impl BarView {
                 rx -= gap;
             }
 
-            // Dock pill (Windows 11 Start + real pinned & live running app icons)
+            // Dock pill (Windows 11 Start + Apple/Oriel liquid magnification over pinned & live apps)
             let dock_count = dock.len().min(9);
-            let dock_w = 10.0 + 30.0 + 9.0 + (dock_count as f32 * 32.0) + 8.0;
-            rx -= dock_w;
-            let dock_r = Rect::new(rx, pill_y, dock_w, pill_h);
-            p.glass_pill(dock_r, base, accent, accent2, false);
-
-            // Start button
-            let start_r = Rect::new(dock_r.x + 8.0, pill_y + 4.0, 28.0, 28.0);
-            if self.hover_id.as_deref() == Some("p:search") {
-                p.fill_circle(start_r.x + 14.0, start_r.y + 14.0, 13.0, Color::CARD_HOVER);
+            let dt = self.dt.clamp(0.001, 0.033);
+            if self.dock_scales.len() != dock_count {
+                self.dock_scales.resize(dock_count, 1.0);
             }
-            p.icon_windows_logo(start_r.x + 14.0, start_r.y + 14.0, 16.0);
+            // Estimate nominal dock bounds to detect hover smoothly across the entire dock pill
+            let nominal_w = 10.0 + 30.0 + 11.0 + (dock_count as f32 * 32.0) + 10.0;
+            let dock_right = rx;
+            let in_dock = self.mouse_in_bar
+                && self.mouse_x >= dock_right - self.dock_w.max(nominal_w) - 10.0
+                && self.mouse_x <= dock_right + 10.0;
+            let target_mix = if in_dock { 1.0 } else { 0.0 };
+            self.dock_wave_mix += (target_mix - self.dock_wave_mix) * (dt * 14.0).min(1.0);
+
+            // Compute smooth Gaussian magnification per icon (and start button)
+            let approx_icons_left = dock_right - nominal_w + 48.0;
+            let mut extra_w = 0.0_f32;
+            let mut icon_targets = vec![1.0_f32; dock_count];
+            for idx in 0..dock_count {
+                let nominal_cx = approx_icons_left + idx as f32 * 32.0 + 15.0;
+                let dist = (self.mouse_x - nominal_cx).abs();
+                let wave = (-((dist * dist) / (2.0 * 44.0 * 44.0))).exp() * self.dock_wave_mix;
+                let target_sc = 1.0 + wave * 0.34;
+                self.dock_scales[idx] += (target_sc - self.dock_scales[idx]) * (dt * 18.0).min(1.0);
+                icon_targets[idx] = self.dock_scales[idx];
+                extra_w += (self.dock_scales[idx] - 1.0) * 32.0;
+            }
+            let target_dock_w = nominal_w + extra_w;
+            if (self.dock_w - target_dock_w).abs() > 80.0 {
+                self.dock_w = target_dock_w;
+            } else {
+                self.dock_w += (target_dock_w - self.dock_w) * (dt * 18.0).min(1.0);
+            }
+            rx -= self.dock_w;
+            let dock_r = Rect::new(rx, pill_y, self.dock_w, pill_h);
+            let cursor_opt = if self.mouse_in_bar { Some(self.mouse_x) } else { None };
+            p.glass_pill_lit(dock_r, base, accent, accent2, self.dock_wave_mix, cursor_opt);
+
+            // Start button with soft liquid hover magnification
+            let start_cx = dock_r.x + 23.0;
+            let start_dist = (self.mouse_x - start_cx).abs();
+            let start_wave = (-((start_dist * start_dist) / (2.0 * 32.0 * 32.0))).exp() * self.dock_wave_mix;
+            let start_r = Rect::new(dock_r.x + 9.0, pill_y + 4.0, 28.0, 28.0);
+            if start_wave > 0.05 {
+                p.fill_circle(
+                    start_cx,
+                    pill_y + pill_h / 2.0 - start_wave * 1.5,
+                    12.5 + start_wave * 3.0,
+                    Color::rgba(255, 255, 255, 0.14 * start_wave),
+                );
+            }
+            p.icon_windows_logo(start_cx, pill_y + pill_h / 2.0 - start_wave * 1.5, 16.0 * (1.0 + start_wave * 0.22));
             self.hits.push(HitRegion { rect: start_r, id: "p:search".into(), tooltip: Some("Start & Search (Win)".into()) });
 
             // Separator
-            p.line(dock_r.x + 41.0, pill_y + 10.0, dock_r.x + 41.0, pill_y + 26.0, Color::rgba(255, 255, 255, 0.16), 1.0);
+            p.line(dock_r.x + 42.0, pill_y + 10.0, dock_r.x + 42.0, pill_y + 26.0, Color::rgba(255, 255, 255, 0.20), 1.0);
 
-            let mut ix = dock_r.x + 47.0;
+            let mut ix = dock_r.x + 48.0;
             for (idx, item) in dock.iter().take(dock_count).enumerate() {
-                let ir = Rect::new(ix, pill_y + 3.0, 30.0, 30.0);
-                let hid = format!("d:{idx}");
-                if self.hover_id.as_deref() == Some(hid.as_str()) {
-                    p.fill_circle(ir.x + 15.0, ir.y + 15.0, 14.0, Color::CARD_HOVER);
-                }
-                if let Some(ref url) = item.icon_url {
-                    if let Some(bmp) = self.surface.get_or_load_data_url(&format!("ic:{}", item.path), url) {
-                        p.draw_bitmap(&bmp, Rect::new(ir.x + 5.0, ir.y + 5.0, 20.0, 20.0));
-                    }
-                } else {
-                    p.fill_rounded(Rect::new(ir.x + 6.0, ir.y + 6.0, 18.0, 18.0), 5.0, accent.with_alpha(0.7));
-                    let ch = item.name.chars().next().unwrap_or('A').to_uppercase().to_string();
-                    p.draw_text(&ch, ir, 11.0, 600, Color::WHITE, Align::Center, false);
-                }
-                if item.running {
-                    p.fill_circle(ir.x + 15.0, pill_y + pill_h - 3.5, 2.0, accent);
-                }
+                let sc = icon_targets[idx];
+                let slot_w = 32.0 * sc;
+                let lift = (sc - 1.0) * 14.0;
+                let cx = ix + slot_w / 2.0;
+                let cy = pill_y + pill_h / 2.0 - lift * 0.45;
+                let icon_sz = 20.0 * sc;
+                let ir = Rect::new(ix, pill_y + 2.0, slot_w, pill_h - 4.0);
                 let action_id = if let Some(h) = item.hwnd {
                     format!("win:{h}")
                 } else {
                     format!("run:{}", item.path)
                 };
+                let hov_amt = ((sc - 1.0) / 0.34).clamp(0.0, 1.0);
+                let is_hovered = self.hover_id.as_deref() == Some(action_id.as_str());
+                if hov_amt > 0.06 || is_hovered {
+                    let ga = hov_amt.max(if is_hovered { 0.85 } else { 0.0 });
+                    p.fill_circle(cx, cy, (12.0 * sc).min(18.0), Color::rgba(255, 255, 255, 0.14 * ga));
+                    p.stroke_circle(cx, cy, (12.0 * sc).min(18.0), accent.with_alpha(0.32 * ga), 0.9);
+                }
+                let icon_r = Rect::new(cx - icon_sz / 2.0, cy - icon_sz / 2.0, icon_sz, icon_sz);
+                if let Some(ref url) = item.icon_url {
+                    if let Some(bmp) = self.surface.get_or_load_data_url(&format!("ic:{}", item.path), url) {
+                        p.draw_bitmap(&bmp, icon_r);
+                    }
+                } else {
+                    p.fill_rounded(icon_r, 5.5 * sc, accent.with_alpha(0.82));
+                    let ch = item.name.chars().next().unwrap_or('A').to_uppercase().to_string();
+                    p.draw_text(&ch, icon_r, 11.0 * sc, 600, Color::WHITE, Align::Center, false);
+                }
+                if item.running {
+                    let dot_r = 1.9 + hov_amt * 0.9;
+                    p.fill_circle(cx, pill_y + pill_h - 3.2, dot_r, if hov_amt > 0.35 { Color::WHITE } else { accent });
+                }
                 self.hits.push(HitRegion {
                     rect: ir,
                     id: action_id,
                     tooltip: Some(item.name.clone()),
                 });
-                ix += 32.0;
+                ix += slot_w;
             }
 
             // ==================== CENTER DYNAMIC PILL ====================

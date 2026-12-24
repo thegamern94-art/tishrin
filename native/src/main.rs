@@ -85,7 +85,8 @@ use windows::core::w;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VK_BACK, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_BACK, VK_DOWN,
+    VK_ESCAPE, VK_RETURN, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, LoadCursorW, PostQuitMessage,
@@ -94,6 +95,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
+const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 
 #[cfg(windows)]
 #[link(name = "winmm")]
@@ -490,19 +492,31 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         WM_MOUSEMOVE => {
             let x = (lparam.0 & 0xFFFF) as i16 as f32;
             let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
-            let changed = HOST.with(|cell| {
-                if let Some(h) = cell.borrow_mut().as_mut() {
-                    let hit = h.bar.hit_test(x, y);
-                    if hit != h.bar.hover_id {
-                        h.bar.hover_id = hit;
-                        return true;
-                    }
+            let mut tme = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            let _ = TrackMouseEvent(&mut tme);
+            HOST.with(|cell| {
+                let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                if let Some(h) = guard.as_mut() {
+                    h.bar.mouse_x = x;
+                    h.bar.mouse_in_bar = true;
+                    h.bar.hover_id = h.bar.hit_test(x, y);
                 }
-                false
             });
-            if changed {
-                render_bar();
-            }
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE_MSG => {
+            HOST.with(|cell| {
+                let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                if let Some(h) = guard.as_mut() {
+                    h.bar.mouse_in_bar = false;
+                    h.bar.hover_id = None;
+                }
+            });
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {

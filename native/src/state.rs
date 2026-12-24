@@ -387,13 +387,59 @@ impl AppState {
     pub fn load_wallhaven(self: &Arc<Self>, query: String, category: String) {
         let st = self.clone();
         self.rt.spawn(async move {
+            use base64::{engine::general_purpose::STANDARD as B64, Engine};
             st.data.lock().unwrap().status_note = "Loading Wallhaven…".into();
             st.notify_redraw();
             match widgets::service::search_wallhaven(&query, &category, "toplist", 1).await {
-                Ok(list) => {
-                    let mut d = st.data.lock().unwrap();
-                    d.wallhaven_items = list;
-                    d.status_note.clear();
+                Ok(mut list) => {
+                    // Store list immediately so slots show up, then download visible thumbnails concurrently.
+                    {
+                        let mut d = st.data.lock().unwrap();
+                        d.wallhaven_items = list.clone();
+                        d.status_note = "Loading previews…".into();
+                    }
+                    st.notify_redraw();
+
+                    let client = reqwest::Client::builder()
+                        .timeout(Duration::from_secs(6))
+                        .user_agent("Tishrin/2.0")
+                        .build()
+                        .ok();
+                    if let Some(client) = client {
+                        let mut fetched = 0usize;
+                        for idx in 0..list.len().min(9) {
+                            let url = list[idx].thumb_url.clone();
+                            if url.starts_with("http") {
+                                if let Ok(resp) = client.get(&url).send().await {
+                                    if resp.status().is_success() {
+                                        if let Ok(bytes) = resp.bytes().await {
+                                            if !bytes.is_empty() {
+                                                let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+                                                    "image/png"
+                                                } else if bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+                                                    "image/webp"
+                                                } else {
+                                                    "image/jpeg"
+                                                };
+                                                list[idx].thumb_url = format!("data:{mime};base64,{}", B64.encode(&bytes));
+                                                fetched += 1;
+                                                let mut d = st.data.lock().unwrap();
+                                                d.wallhaven_items = list.clone();
+                                                drop(d);
+                                                st.notify_redraw();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let mut d = st.data.lock().unwrap();
+                        d.status_note = if fetched == 0 {
+                            "Could not load Wallhaven previews".into()
+                        } else {
+                            format!("{fetched} wallpapers ready · click to apply")
+                        };
+                    }
                 }
                 Err(e) => {
                     st.data.lock().unwrap().status_note = format!("Wallhaven: {e}");

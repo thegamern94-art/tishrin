@@ -9,12 +9,12 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1RadialGradientBrush,
-    ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
-    D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
-    D2D1_CAP_STYLE_ROUND, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_LINE_JOIN_ROUND,
-    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1LinearGradientBrush,
+    ID2D1RadialGradientBrush, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ARC_SEGMENT,
+    D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_LINE_JOIN_ROUND, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES,
     D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
     D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
@@ -478,29 +478,155 @@ impl<'a> Painter<'a> {
     }
 
     pub fn glass_pill(&self, r: Rect, base: Color, glow1: Color, glow2: Color, hovered: bool) {
+        self.glass_pill_lit(r, base, glow1, glow2, if hovered { 1.0 } else { 0.0 }, None);
+    }
+
+    /// Apple Liquid Glass capsule with vivid dual-hue internal glow, top specular sheen,
+    /// bottom curved refraction bounce, crisp Fresnel dual rim, and cursor-reactive spotlight.
+    pub fn glass_pill_lit(
+        &self,
+        r: Rect,
+        base: Color,
+        glow1: Color,
+        glow2: Color,
+        hover_mix: f32,
+        cursor_x: Option<f32>,
+    ) {
         let rad = r.h / 2.0;
-        self.fill_rounded(r, rad, base.with_alpha(0.94));
-        self.draw_radial_glow(r, rad, r.x + r.w * 0.16, r.y + r.h * 0.5, r.w * 0.55, r.h * 1.4, glow1.with_alpha(0.28));
-        self.draw_radial_glow(r, rad, r.x + r.w * 0.85, r.y + r.h * 0.5, r.w * 0.55, r.h * 1.4, glow2.with_alpha(0.24));
-        let edge_a = if hovered { 0.24 } else { 0.14 };
+        let hm = hover_mix.clamp(0.0, 1.0);
+        // Translucent frosted obsidian glass base
+        self.fill_rounded(r, rad, base.with_alpha(0.76 + hm * 0.08));
+        // Vivid dual-hue ambient glows
+        self.draw_radial_glow(
+            r,
+            rad,
+            r.x + r.w * 0.16,
+            r.y + r.h * 0.55,
+            r.w * 0.62,
+            r.h * 1.65,
+            glow1.with_alpha(0.32 + hm * 0.14),
+        );
+        self.draw_radial_glow(
+            r,
+            rad,
+            r.x + r.w * 0.85,
+            r.y + r.h * 0.45,
+            r.w * 0.58,
+            r.h * 1.55,
+            glow2.with_alpha(0.28 + hm * 0.12),
+        );
+        // Top liquid specular highlight sheen
+        self.draw_linear_sheen(
+            r,
+            rad,
+            r.y,
+            r.y + r.h * 0.52,
+            Color::rgba(255, 255, 255, 0.16 + hm * 0.08),
+            Color::rgba(255, 255, 255, 0.0),
+        );
+        // Bottom curved internal bounce glow
+        self.draw_linear_sheen(
+            r,
+            rad,
+            r.y + r.h * 0.72,
+            r.y + r.h,
+            Color::rgba(255, 255, 255, 0.0),
+            Color::rgba(255, 255, 255, 0.07 + hm * 0.05),
+        );
+        // Cursor-reactive liquid spotlight gliding under the mouse
+        if let Some(cx) = cursor_x {
+            if cx >= r.x - 24.0 && cx <= r.x + r.w + 24.0 {
+                self.draw_radial_glow(
+                    r,
+                    rad,
+                    cx,
+                    r.y + r.h * 0.35,
+                    (r.h * 1.6).max(46.0),
+                    r.h * 1.3,
+                    Color::rgba(255, 255, 255, 0.22 * (0.4 + hm * 0.6)),
+                );
+            }
+        }
+        // Crisp Fresnel dual rim
         self.stroke_rounded(
             Rect::new(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0),
-            rad - 0.5,
-            Color::rgba(255, 255, 255, edge_a),
+            (rad - 0.5).max(1.0),
+            Color::rgba(255, 255, 255, 0.20 + hm * 0.20),
             1.0,
+        );
+        self.stroke_rounded(
+            Rect::new(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0),
+            (rad - 1.5).max(1.0),
+            Color::rgba(255, 255, 255, 0.06 + hm * 0.06),
+            0.75,
         );
     }
 
     pub fn glass_panel(&self, r: Rect, rad: f32, base: Color, glow1: Color, glow2: Color) {
-        self.fill_rounded(r, rad, base.with_alpha(0.96));
-        self.draw_radial_glow(r, rad, r.x + r.w * 0.12, r.y + r.h * 0.48, r.w * 0.85, r.h * 0.55, glow1.with_alpha(0.22));
-        self.draw_radial_glow(r, rad, r.x + r.w * 0.90, r.y + r.h * 0.72, r.w * 0.85, r.h * 0.55, glow2.with_alpha(0.18));
+        self.fill_rounded(r, rad, base.with_alpha(0.86));
+        self.draw_radial_glow(r, rad, r.x + r.w * 0.14, r.y + r.h * 0.18, r.w * 0.92, r.h * 0.58, glow1.with_alpha(0.30));
+        self.draw_radial_glow(r, rad, r.x + r.w * 0.88, r.y + r.h * 0.82, r.w * 0.92, r.h * 0.62, glow2.with_alpha(0.24));
+        // Top specular glass highlight fading into translucent obsidian
+        self.draw_linear_sheen(
+            r,
+            rad,
+            r.y,
+            r.y + r.h * 0.24,
+            Color::rgba(255, 255, 255, 0.11),
+            Color::rgba(255, 255, 255, 0.0),
+        );
+        // Subtle inner bottom rim bounce
+        self.draw_linear_sheen(
+            r,
+            rad,
+            r.y + r.h * 0.84,
+            r.y + r.h,
+            Color::rgba(255, 255, 255, 0.0),
+            glow1.with_alpha(0.08),
+        );
+        // Crisp Fresnel glass border
         self.stroke_rounded(
             Rect::new(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0),
             rad - 0.5,
-            Color::rgba(255, 255, 255, 0.14),
+            Color::rgba(255, 255, 255, 0.20),
             1.0,
         );
+        self.stroke_rounded(
+            Rect::new(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0),
+            rad - 1.5,
+            Color::rgba(255, 255, 255, 0.06),
+            0.75,
+        );
+    }
+
+    fn draw_linear_sheen(&self, r: Rect, rad: f32, y0: f32, y1: f32, top_c: Color, bot_c: Color) {
+        unsafe {
+            let stops = [
+                D2D1_GRADIENT_STOP { position: 0.0, color: top_c.to_d2d() },
+                D2D1_GRADIENT_STOP { position: 1.0, color: bot_c.to_d2d() },
+            ];
+            let Ok(coll) = self
+                .rt
+                .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            else {
+                return;
+            };
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F { x: r.x, y: y0 },
+                endPoint: D2D_POINT_2F { x: r.x, y: y1.max(y0 + 1.0) },
+            };
+            let Ok(brush): Result<ID2D1LinearGradientBrush, _> =
+                self.rt.CreateLinearGradientBrush(&props, None, &coll)
+            else {
+                return;
+            };
+            let rr = D2D1_ROUNDED_RECT {
+                rect: r.to_d2d(),
+                radiusX: rad,
+                radiusY: rad,
+            };
+            self.rt.FillRoundedRectangle(&rr, &brush);
+        }
     }
 
     fn draw_radial_glow(
