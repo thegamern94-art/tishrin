@@ -523,46 +523,63 @@ impl BarView {
                     .as_deref()
                     .filter(|s| !s.is_empty())
                     .unwrap_or(&m.title);
-                let tw = p.gfx.measure_text(txt, 11.5, 500).min(300.0);
-                let cw = (tw + 66.0).max(160.0);
+                let tw = p.gfx.measure_text(txt, 11.5, 500).min(280.0);
+                let mw = if cfg.mascot_enabled { 28.0 } else { 0.0 };
+                let cw = (mw + tw + 68.0).max(175.0);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));
+                let mut cx = cr.x + 8.0;
                 if let Some(ref cov) = m.cover_data_url {
                     if let Some(bmp) = self.surface.get_or_load_data_url(&format!("cov:{}", m.title), cov) {
-                        p.draw_bitmap_rounded(&bmp, Rect::new(cr.x + 8.0, pill_y + 8.0, 20.0, 20.0), 5.0);
+                        p.draw_bitmap_rounded(&bmp, Rect::new(cx, pill_y + 8.0, 20.0, 20.0), 5.0);
                     }
+                    cx += 26.0;
                 }
-                p.draw_text(txt, Rect::new(cr.x + 35.0, pill_y, tw + 4.0, pill_h), 11.5, 500, Color::WHITE, Align::Left, false);
+                if cfg.mascot_enabled {
+                    if let Some(bmp) = self.surface.get_or_load_bytes("m:idle", MASCOT_IDLE) {
+                        let groove = (self.anim_t * 5.2).sin() * 1.8;
+                        p.draw_bitmap(&bmp, Rect::new(cx, pill_y + 10.5 + groove, 23.0, 13.0));
+                    }
+                    cx += 27.0;
+                }
+                p.draw_text(txt, Rect::new(cx, pill_y, tw + 4.0, pill_h), 11.5, 500, Color::WHITE, Align::Left, false);
                 p.icon_eq(cr.x + cr.w - 22.0, pill_y + pill_h / 2.0, self.anim_t, accent);
                 self.hits.push(HitRegion { rect: cr, id: "p:home".into(), tooltip: Some(m.title.clone()) });
             } else {
-                // Resting pill with living animated Tishrīn mascot + date + time
+                // Resting pill with living animated Tishrīn mascot (breathing, blinking, winking, hopping & sparkles!)
                 let date_str = now.format("%e %a").to_string().trim().to_string();
                 let time_str = format_time_short(now, cfg.time_format_24h);
                 let txt = format!("{date_str}  {time_str}");
                 let tw = p.gfx.measure_text(&txt, 12.0, 600);
-                let mw = if cfg.mascot_enabled { 28.0 } else { 0.0 };
-                let cw = 16.0 + mw + tw + 16.0;
+                let mw = if cfg.mascot_enabled { 36.0 } else { 0.0 };
+                let cw = 14.0 + mw + tw + 16.0;
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));
-                let mut cx = cr.x + 13.0;
+                let mut cx = cr.x + 12.0;
                 if cfg.mascot_enabled {
                     let hr = now.hour();
-                    let phase = (self.anim_t as u32) % 14;
+                    let phase = (self.anim_t as u32) % 16;
                     let (key, bytes) = if hr >= 23 || hr < 6 {
                         ("m:sleepy", MASCOT_SLEEPY)
-                    } else if phase == 6 {
+                    } else if phase == 5 || phase == 13 {
                         ("m:blink", MASCOT_BLINK)
-                    } else if phase == 11 {
+                    } else if phase == 9 || phase == 10 {
                         ("m:wink", MASCOT_WINK)
                     } else {
                         ("m:idle", MASCOT_IDLE)
                     };
+                    let hop = if phase == 9 { -2.6 } else if phase == 10 { -1.2 } else { 0.0 };
+                    let bob = (self.anim_t * 2.2).sin() * 1.1 + hop;
                     if let Some(bmp) = self.surface.get_or_load_bytes(key, bytes) {
-                        let bob = (self.anim_t * 2.1).sin() * 1.1;
-                        p.draw_bitmap(&bmp, Rect::new(cx, pill_y + 7.5 + bob, 22.0, 14.0));
+                        p.draw_bitmap(&bmp, Rect::new(cx, pill_y + 9.5 + bob, 30.0, 17.0));
                     }
-                    cx += 28.0;
+                    // Sparkle dots on wink/hop moments
+                    if phase == 9 || phase == 10 {
+                        let a = if phase == 9 { 0.95 } else { 0.45 };
+                        p.fill_circle(cx + 28.0, pill_y + 7.0, 1.8, accent.with_alpha(a));
+                        p.fill_circle(cx + 3.0, pill_y + 8.0, 1.3, Color::GOLD.with_alpha(a));
+                    }
+                    cx += 36.0;
                 }
                 p.draw_text(&txt, Rect::new(cx, pill_y, tw + 6.0, pill_h), 12.0, 600, Color::WHITE, Align::Left, false);
                 self.hits.push(HitRegion { rect: cr, id: "p:home".into(), tooltip: Some("Tishrīn Home".into()) });

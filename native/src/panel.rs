@@ -729,7 +729,7 @@ impl PanelView {
         p.draw_text(&format!("{greet}, {}", cfg.user_name), Rect::new(18.0, 16.0, 260.0, 26.0), 17.0, 600, Color::WHITE, Align::Left, false);
         if cfg.mascot_enabled {
             if let Some(bmp) = self.surface.get_or_load_bytes("m:idle", MASCOT_IDLE) {
-                p.draw_bitmap(&bmp, Rect::new(w - 110.0, 20.0, 28.0, 18.0));
+                p.draw_bitmap(&bmp, Rect::new(w - 86.0, 21.0, 32.0, 18.0));
             }
         }
         let set_r = Rect::new(w - 44.0, 16.0, 28.0, 28.0);
@@ -908,7 +908,10 @@ impl PanelView {
 
     fn draw_settings(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32, accent: Color) {
         let cfg = state.data.lock().unwrap().config.clone();
-        p.draw_text("Tishrīn Settings", Rect::new(18.0, 14.0, 180.0, 24.0), 15.0, 600, Color::WHITE, Align::Left, false);
+        if let Some(bmp) = self.surface.get_or_load_bytes("m:idle", MASCOT_IDLE) {
+            p.draw_bitmap(&bmp, Rect::new(18.0, 17.0, 28.0, 16.0));
+        }
+        p.draw_text("Tishrīn Settings", Rect::new(54.0, 14.0, 160.0, 24.0), 15.0, 600, Color::WHITE, Align::Left, false);
         for (i, lbl) in ["General", "Quick", "Widgets", "About"].iter().enumerate() {
             let tr = Rect::new(w - 310.0 + i as f32 * 74.0, 13.0, 68.0, 26.0);
             p.fill_rounded(tr, 13.0, if self.settings_tab == i { accent } else { Color::CARD });
