@@ -17,6 +17,7 @@ pub struct PanelView {
     pub hover_id: Option<String>,
     pub search_query: String,
     pub search_selected: usize,
+    pub cal_input: String,
     pub settings_tab: usize, // 0=General, 1=Quick, 2=Widgets, 3=About
     pub anim_alpha: u8,
     pub anim_t: f32,
@@ -41,6 +42,7 @@ impl PanelView {
             hover_id: None,
             search_query: String::new(),
             search_selected: 0,
+            cal_input: String::new(),
             settings_tab: 0,
             anim_alpha: 255,
             anim_t: 1.0,
@@ -93,11 +95,11 @@ impl PanelView {
                 (372, h.clamp(150, 620))
             }
             PanelKind::AudioOutputs => (372, 320),
-            PanelKind::Home => (400, 440),
+            PanelKind::Home => (412, 520),
             PanelKind::Search => (520, 440),
             PanelKind::Wallpaper => (560, 430),
             PanelKind::Settings => (560, 548),
-            PanelKind::Calendar => (380, 380),
+            PanelKind::Calendar => (544, 412),
             PanelKind::Alerts => (380, 380),
             PanelKind::Stopwatch => (368, 396),
             PanelKind::Pomodoro => (380, 318),
@@ -968,27 +970,80 @@ impl PanelView {
         }
 
         // Quick jump buttons
-        let row_y = 248.0;
+        let row_y = 246.0;
         let qbw = (w - 48.0) / 3.0;
         for (i, (lbl, target)) in [("Search", "open:search"), ("Wallpaper", "open:wallpaper"), ("Controls", "open:quick")].iter().enumerate() {
-            let r = Rect::new(16.0 + i as f32 * (qbw + 8.0), row_y, qbw, 42.0);
+            let r = Rect::new(16.0 + i as f32 * (qbw + 8.0), row_y, qbw, 36.0);
             p.fill_rounded(r, 12.0, Color::CARD);
-            p.draw_text(lbl, r, 12.0, 500, Color::WHITE, Align::Center, false);
+            p.draw_text(lbl, r, 11.5, 500, Color::WHITE, Align::Center, false);
             self.hits.push(HitRegion { rect: r, id: target.to_string(), tooltip: None });
         }
 
-        // Window snap layouts
-        let lr = Rect::new(16.0, 304.0, w - 32.0, 44.0);
-        p.fill_rounded(lr, 14.0, Color::CARD);
-        p.draw_text("Layouts", Rect::new(lr.x + 14.0, lr.y, 70.0, lr.h), 12.0, 500, Color::INK2, Align::Left, false);
-        for (i, (lbl, zone)) in [("Left", "left"), ("Right", "right"), ("Center", "center"), ("Max", "maximize")].iter().enumerate() {
-            let br = Rect::new(lr.x + lr.w - 224.0 + i as f32 * 54.0, lr.y + 9.0, 48.0, 26.0);
-            p.fill_rounded(br, 8.0, Color::rgba(255, 255, 255, 0.08));
-            p.draw_text(lbl, br, 10.5, 500, Color::WHITE, Align::Center, false);
-            self.hits.push(HitRegion { rect: br, id: format!("snap:{zone}"), tooltip: None });
+        // File Stash preview (drag files onto the bar pill to stash!)
+        let stash = state.db.list_stash().unwrap_or_default();
+        let sy = 294.0;
+        p.draw_text(
+            &format!("Stash ({}) · drop files on the bar", stash.len()),
+            Rect::new(18.0, sy, w - 36.0, 16.0),
+            10.5,
+            600,
+            Color::INK3,
+            Align::Left,
+            false,
+        );
+        if stash.is_empty() {
+            let er = Rect::new(16.0, sy + 20.0, w - 32.0, 34.0);
+            p.fill_rounded(er, 11.0, Color::CARD);
+            p.draw_text("Drop any file onto Tishrīn to keep it handy", er, 11.0, 400, Color::INK3, Align::Center, false);
+        } else {
+            let sw = (w - 42.0) / 2.0;
+            for (i, it) in stash.iter().take(2).enumerate() {
+                let r = Rect::new(16.0 + i as f32 * (sw + 10.0), sy + 20.0, sw, 34.0);
+                p.fill_rounded(r, 11.0, Color::CARD);
+                p.draw_text(&it.name, Rect::new(r.x + 10.0, r.y, r.w - 36.0, r.h), 11.0, 500, Color::WHITE, Align::Left, false);
+                self.hits.push(HitRegion { rect: Rect::new(r.x, r.y, r.w - 26.0, r.h), id: format!("stash:open:{}", it.path), tooltip: Some(it.path.clone()) });
+                let xr = Rect::new(r.x + r.w - 24.0, r.y + 7.0, 20.0, 20.0);
+                p.draw_text("×", xr, 12.5, 600, Color::INK3, Align::Center, false);
+                self.hits.push(HitRegion { rect: xr, id: format!("stash:del:{}", it.id), tooltip: None });
+            }
         }
 
-        // Bottom footer: Restore Taskbar + Quit
+        // Inline To-dos preview
+        let todos = state.db.list_todos().unwrap_or_default();
+        let ty = 358.0;
+        p.draw_text("To-dos", Rect::new(18.0, ty, 120.0, 16.0), 10.5, 600, Color::INK3, Align::Left, false);
+        let tr_all = Rect::new(w - 86.0, ty - 2.0, 70.0, 20.0);
+        p.draw_text("All →", tr_all, 10.5, 500, accent, Align::Right, false);
+        self.hits.push(HitRegion { rect: tr_all, id: "open:todos".into(), tooltip: None });
+        for (i, td) in todos.iter().filter(|t| !t.done).take(2).enumerate() {
+            let r = Rect::new(16.0, ty + 20.0 + i as f32 * 30.0, w - 32.0, 26.0);
+            p.fill_rounded(r, 9.0, Color::CARD);
+            p.stroke_rounded(Rect::new(r.x + 8.0, r.y + 6.0, 14.0, 14.0), 7.0, Color::INK3, 1.2);
+            p.draw_text(&td.text, Rect::new(r.x + 28.0, r.y, r.w - 36.0, r.h), 11.0, 500, Color::WHITE, Align::Left, false);
+            self.hits.push(HitRegion { rect: r, id: format!("todo:tog:{}", td.id), tooltip: Some("Mark done".into()) });
+        }
+
+        // Quick widget launcher strip (Stopwatch, Pomodoro, Weather, Notes, Units, Currency, Picker, Bin)
+        let wy = 438.0;
+        let icons = [
+            ("⏱", "open:stopwatch", "Stopwatch"),
+            ("🍅", "open:pomodoro", "Pomodoro"),
+            ("🌤", "open:weather", "Weather"),
+            ("✎", "open:notes", "Notes"),
+            ("⇄", "open:units", "Units"),
+            ("$", "open:currency", "Currency"),
+            ("◉", "open:picker", "Colour picker"),
+            ("🗑", "open:recycle", "Recycle Bin"),
+        ];
+        let iw = (w - 32.0 - 7.0 * 6.0) / 8.0;
+        for (i, (sym, oid, tip)) in icons.iter().enumerate() {
+            let r = Rect::new(16.0 + i as f32 * (iw + 6.0), wy, iw, 28.0);
+            p.fill_rounded(r, 9.0, Color::CARD);
+            p.draw_text(sym, r, 12.0, 600, Color::WHITE, Align::Center, false);
+            self.hits.push(HitRegion { rect: r, id: (*oid).into(), tooltip: Some((*tip).into()) });
+        }
+
+        // Bottom footer: Quit + Open Settings
         let qr = Rect::new(16.0, h - 48.0, 120.0, 32.0);
         p.fill_rounded(qr, 16.0, Color::rgba(244, 63, 94, 0.18));
         p.draw_text("Quit Tishrīn", qr, 11.5, 500, Color::ROSE, Align::Center, false);
@@ -1451,19 +1506,91 @@ impl PanelView {
         self.hits.push(HitRegion { rect: r, id: id.into(), tooltip: None });
     }
 
-    fn draw_calendar(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32, accent: Color) {
+    fn draw_calendar(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32, accent: Color) {
+        use chrono::{Datelike, NaiveDate};
         let now = chrono::Local::now();
-        p.draw_text(&now.format("%B %Y").to_string(), Rect::new(18.0, 14.0, w - 36.0, 24.0), 16.0, 600, Color::WHITE, Align::Left, false);
+        let today = now.date_naive();
         let events = state.db.list_events().unwrap_or_default();
-        if events.is_empty() {
-            p.draw_text("No upcoming events.", Rect::new(18.0, 56.0, w - 36.0, 24.0), 12.5, 400, Color::INK3, Align::Left, false);
+
+        // Left column: full Month Calendar grid
+        let lw = 248.0;
+        p.draw_text(&now.format("%B %Y").to_string(), Rect::new(18.0, 14.0, lw, 24.0), 16.0, 700, Color::WHITE, Align::Left, false);
+        let dows = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+        let cw = lw / 7.0;
+        for (i, d) in dows.iter().enumerate() {
+            p.draw_text(d, Rect::new(18.0 + i as f32 * cw, 46.0, cw, 18.0), 10.0, 600, Color::INK3, Align::Center, false);
+        }
+        let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
+        let start_col = first.weekday().num_days_from_monday() as i32;
+        let days_in_month = match today.month() {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            _ => if today.year() % 4 == 0 && (today.year() % 100 != 0 || today.year() % 400 == 0) { 29 } else { 28 },
+        };
+        for day in 1..=days_in_month {
+            let slot = start_col + day - 1;
+            let col = (slot % 7) as f32;
+            let row = (slot / 7) as f32;
+            let cell = Rect::new(18.0 + col * cw, 68.0 + row * 36.0, cw - 2.0, 32.0);
+            let is_today = day as u32 == today.day();
+            let date_s = format!("{:04}-{:02}-{:02}", today.year(), today.month(), day);
+            let has_ev = events.iter().any(|e| e.date == date_s);
+            if is_today {
+                p.fill_rounded(Rect::new(cell.x + 3.0, cell.y + 2.0, cell.w - 6.0, 26.0), 13.0, accent);
+            }
+            p.draw_text(
+                &day.to_string(),
+                Rect::new(cell.x, cell.y, cell.w, 28.0),
+                11.5,
+                if is_today { 700 } else { 500 },
+                if is_today { Color::rgb(16, 17, 22) } else { Color::WHITE },
+                Align::Center,
+                false,
+            );
+            if has_ev && !is_today {
+                p.fill_circle(cell.x + cell.w * 0.5, cell.y + 27.0, 2.2, accent);
+            }
+        }
+
+        // Right column: Natural-language quick-add + Upcoming schedule
+        let rx = 282.0;
+        let rw = w - rx - 18.0;
+        p.draw_text("Upcoming", Rect::new(rx, 16.0, rw, 22.0), 13.5, 600, Color::WHITE, Align::Left, false);
+
+        let ib = Rect::new(rx, 44.0, rw, 32.0);
+        p.fill_rounded(ib, 11.0, Color::rgba(255, 255, 255, 0.08));
+        p.stroke_rounded(ib, 11.0, accent.with_alpha(0.45), 1.0);
+        let disp = if self.cal_input.is_empty() {
+            "Gym Fri 7am, Enter…"
         } else {
-            for (i, ev) in events.iter().take(6).enumerate() {
-                let r = Rect::new(18.0, 54.0 + i as f32 * 44.0, w - 36.0, 38.0);
+            &self.cal_input
+        };
+        p.draw_text(
+            disp,
+            Rect::new(ib.x + 10.0, ib.y, ib.w - 20.0, ib.h),
+            11.0,
+            500,
+            if self.cal_input.is_empty() { Color::INK3 } else { Color::WHITE },
+            Align::Left,
+            false,
+        );
+
+        let mut ey = 86.0;
+        if events.is_empty() {
+            p.draw_text("No upcoming events.", Rect::new(rx, ey + 14.0, rw, 22.0), 11.5, 400, Color::INK3, Align::Left, false);
+        } else {
+            for ev in events.iter().take(6) {
+                let r = Rect::new(rx, ey, rw, 42.0);
                 p.fill_rounded(r, 11.0, Color::CARD);
-                p.fill_circle(r.x + 14.0, r.y + 19.0, 3.5, accent);
-                p.draw_text(&ev.title, Rect::new(r.x + 26.0, r.y, r.w - 110.0, r.h), 12.0, 500, Color::WHITE, Align::Left, false);
-                p.draw_text(if ev.time.is_empty() { &ev.date } else { &ev.time }, Rect::new(r.x + r.w - 86.0, r.y, 74.0, r.h), 10.5, 400, Color::INK3, Align::Right, false);
+                p.fill_circle(r.x + 11.0, r.y + 21.0, 3.0, accent);
+                p.draw_text(&ev.title, Rect::new(r.x + 20.0, r.y + 4.0, r.w - 44.0, 18.0), 11.5, 600, Color::WHITE, Align::Left, false);
+                let sub = if ev.time.is_empty() { ev.date.clone() } else { format!("{} · {}", ev.date, ev.time) };
+                p.draw_text(&sub, Rect::new(r.x + 20.0, r.y + 22.0, r.w - 44.0, 16.0), 9.5, 400, Color::INK3, Align::Left, false);
+                let xr = Rect::new(r.x + r.w - 24.0, r.y + 11.0, 20.0, 20.0);
+                p.draw_text("×", xr, 12.5, 600, Color::INK3, Align::Center, false);
+                self.hits.push(HitRegion { rect: xr, id: format!("cal:del:{}", ev.id), tooltip: None });
+                ey += 48.0;
+                if ey > h - 22.0 { break; }
             }
         }
     }
@@ -1499,6 +1626,25 @@ impl PanelView {
             "open:search" => self.open(PanelKind::Search, self.anchor_cx, state),
             "open:wallpaper" => self.open(PanelKind::Wallpaper, self.anchor_cx, state),
             "open:quick" => self.open(PanelKind::QuickControls, self.anchor_cx, state),
+            "open:todos" => self.open(PanelKind::Todos, self.anchor_cx, state),
+            "open:stopwatch" => self.open(PanelKind::Stopwatch, self.anchor_cx, state),
+            "open:pomodoro" => self.open(PanelKind::Pomodoro, self.anchor_cx, state),
+            "open:weather" => self.open(PanelKind::Weather, self.anchor_cx, state),
+            "open:notes" => self.open(PanelKind::Notes, self.anchor_cx, state),
+            "open:units" => self.open(PanelKind::Units, self.anchor_cx, state),
+            "open:currency" => self.open(PanelKind::Currency, self.anchor_cx, state),
+            "open:picker" => self.open(PanelKind::ColorPicker, self.anchor_cx, state),
+            "open:recycle" => self.open(PanelKind::RecycleBin, self.anchor_cx, state),
+            s if s.starts_with("stash:open:") => {
+                let _ = win32::tray::launch_target(&s[11..]);
+                return true;
+            }
+            s if s.starts_with("stash:del:") => {
+                let _ = state.db.remove_stash(&s[10..]);
+            }
+            s if s.starts_with("cal:del:") => {
+                let _ = state.db.delete_event(&s[8..]);
+            }
             "open:bt_settings" => {
                 let _ = win32::tray::launch_target("ms-settings:bluetooth");
                 return true;
@@ -1964,4 +2110,77 @@ impl PanelView {
 
 fn snapshot_ws(state: &Arc<AppState>) -> crate::widgets_ui::WidgetsUiState {
     state.data.lock().unwrap().widgets_ui.clone()
+}
+
+/// Natural-language quick calendar parser: e.g. "Gym Fri 7am", "Standup today 09:30", "Call 2026-12-28 14:00".
+pub fn parse_nl_event(raw: &str) -> Option<crate::models::CalendarEvent> {
+    use chrono::{Datelike, Duration, Local, NaiveDate, Weekday};
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let today = Local::now().date_naive();
+    let mut date = today;
+    let mut time = String::new();
+    let mut title_parts: Vec<&str> = Vec::new();
+    for tok in s.split_whitespace() {
+        let low = tok.to_lowercase();
+        if low == "today" {
+            date = today;
+        } else if low == "tomorrow" || low == "tmr" {
+            date = today + Duration::days(1);
+        } else if let Ok(d) = NaiveDate::parse_from_str(tok, "%Y-%m-%d") {
+            date = d;
+        } else if let Some(wd) = match low.as_str() {
+            "mon" | "monday" => Some(Weekday::Mon),
+            "tue" | "tuesday" => Some(Weekday::Tue),
+            "wed" | "wednesday" => Some(Weekday::Wed),
+            "thu" | "thursday" => Some(Weekday::Thu),
+            "fri" | "friday" => Some(Weekday::Fri),
+            "sat" | "saturday" => Some(Weekday::Sat),
+            "sun" | "sunday" => Some(Weekday::Sun),
+            _ => None,
+        } {
+            let cur = today.weekday().num_days_from_monday() as i64;
+            let tgt = wd.num_days_from_monday() as i64;
+            let diff = if tgt >= cur { tgt - cur } else { 7 - (cur - tgt) };
+            date = today + Duration::days(diff);
+        } else if let Some(t) = parse_time_token(&low) {
+            time = t;
+        } else {
+            title_parts.push(tok);
+        }
+    }
+    let title = if title_parts.is_empty() { s.to_string() } else { title_parts.join(" ") };
+    Some(crate::models::CalendarEvent {
+        id: uuid::Uuid::new_v4().to_string(),
+        title,
+        date: date.format("%Y-%m-%d").to_string(),
+        time,
+        source: "local".into(),
+        color: Some("#c9623c".into()),
+        notes: None,
+    })
+}
+
+fn parse_time_token(tok: &str) -> Option<String> {
+    if let Some((hh, mm)) = tok.split_once(':') {
+        let h: u32 = hh.parse().ok()?;
+        let m_clean: String = mm.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let m: u32 = m_clean.parse().ok()?;
+        let is_pm = tok.ends_with("pm");
+        let is_am = tok.ends_with("am");
+        let h24 = if is_pm && h < 12 { h + 12 } else if is_am && h == 12 { 0 } else { h };
+        if h24 < 24 && m < 60 {
+            return Some(format!("{h24:02}:{m:02}"));
+        }
+    } else if tok.ends_with("am") || tok.ends_with("pm") {
+        let is_pm = tok.ends_with("pm");
+        let h: u32 = tok[..tok.len() - 2].parse().ok()?;
+        if (1..=12).contains(&h) {
+            let h24 = if is_pm && h < 12 { h + 12 } else if !is_pm && h == 12 { 0 } else { h };
+            return Some(format!("{h24:02}:00"));
+        }
+    }
+    None
 }

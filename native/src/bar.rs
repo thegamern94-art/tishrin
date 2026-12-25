@@ -934,6 +934,15 @@ impl BarView {
                 p.pop_clip();
                 p.icon_eq(eq_x, pill_y + pill_h / 2.0, self.anim_t * 1.35, accent);
                 self.hits.push(HitRegion { rect: cr, id: "p:home".into(), tooltip: Some(m.title.clone()) });
+            } else if let Some(ev_txt) = next_upcoming_meeting(&state.db, now) {
+                let tw = p.gfx.measure_text(&ev_txt, 11.5, 600);
+                let target_w = (tw + 38.0).clamp(150.0, 320.0);
+                let cw = self.spring_pill_w(target_w);
+                let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
+                p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:calendar"));
+                p.fill_circle(cr.x + 15.0, pill_y + pill_h / 2.0, 3.8, accent);
+                p.draw_text(&ev_txt, Rect::new(cr.x + 25.0, pill_y, cr.w - 34.0, pill_h), 11.5, 600, Color::WHITE, Align::Left, false);
+                self.hits.push(HitRegion { rect: cr, id: "p:calendar".into(), tooltip: Some("Upcoming meeting".into()) });
             } else {
                 // Resting pill with living, high-FPS animated Tishrīn mascot
                 let date_str = now.format("%e %a").to_string().trim().to_string();
@@ -1202,4 +1211,29 @@ pub fn handle_direct_bar_action(state: &Arc<AppState>, id: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Returns a short label when a local calendar event starts within the next 30 minutes.
+fn next_upcoming_meeting(db: &crate::db::Database, now: chrono::DateTime<chrono::Local>) -> Option<String> {
+    let today_s = now.format("%Y-%m-%d").to_string();
+    let cur_mins = now.hour() as i32 * 60 + now.minute() as i32;
+    let events = db.list_events().ok()?;
+    for ev in events {
+        if ev.date != today_s || ev.time.is_empty() {
+            continue;
+        }
+        let mut parts = ev.time.split(':');
+        let (Some(hs), Some(ms)) = (parts.next(), parts.next()) else { continue };
+        let (Ok(h), Ok(m)) = (hs.parse::<i32>(), ms.parse::<i32>()) else { continue };
+        let ev_mins = h * 60 + m;
+        let diff = ev_mins - cur_mins;
+        if (0..=30).contains(&diff) {
+            return Some(if diff == 0 {
+                format!("{} · now", ev.title)
+            } else {
+                format!("{} · in {diff}m", ev.title)
+            });
+        }
+    }
+    None
 }

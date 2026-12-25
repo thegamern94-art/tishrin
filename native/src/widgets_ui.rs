@@ -23,6 +23,7 @@ pub struct RecycleBinInfo {
 
 #[derive(Clone, Debug)]
 pub struct CurrencyRates {
+    #[allow(dead_code)]
     pub base: String,
     pub rates: HashMap<String, f64>,
     pub updated_label: String,
@@ -41,6 +42,7 @@ pub struct WidgetsUiState {
     pub pomo_round: u32,
     pub pomo_running: bool,
     pub pomo_remaining: f64,
+    #[allow(dead_code)]
     pub pomo_hold_notifs: bool,
     // Countdown
     pub countdowns: Vec<CountdownEntry>,
@@ -54,6 +56,7 @@ pub struct WidgetsUiState {
     // Currency
     pub cur_amount: String,
     pub cur_from: usize,
+    #[allow(dead_code)]
     pub cur_to: usize,
     pub cur_rates: Option<CurrencyRates>,
     pub cur_loading: bool,

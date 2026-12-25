@@ -105,6 +105,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 const WM_MOUSEWHEEL_MSG: u32 = 0x020A;
+const WM_DROPFILES_MSG: u32 = 0x0233;
+const VK_TAB_KEY: u16 = 0x09;
+const VK_DELETE_KEY: u16 = 0x2E;
+
+#[link(name = "shell32")]
+extern "system" {
+    fn DragAcceptFiles(hwnd: HWND, f_accept: i32);
+    fn DragQueryFileW(hdrop: isize, i_file: u32, lpsz_file: *mut u16, cch: u32) -> u32;
+    fn DragFinish(hdrop: isize);
+}
 
 #[cfg(windows)]
 #[link(name = "winmm")]
@@ -512,6 +522,8 @@ fn main() {
 
         #[cfg(windows)]
         let _ = timeBeginPeriod(1);
+        // Enable drag-and-drop File Stash directly onto the floating bar!
+        DragAcceptFiles(bar_hwnd, 1);
         let _ = ShowWindow(bar_hwnd, SW_SHOW);
         // 8 ms tick (~120 FPS with timeBeginPeriod(1)) driven by real Instant dt
         let _ = SetTimer(Some(bar_hwnd), 1, 8, None);
@@ -667,6 +679,50 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 let _ = ShowWindow(hwnd, SW_SHOW);
                 let _ = SetForegroundWindow(hwnd);
             }
+            LRESULT(0)
+        }
+        WM_DROPFILES_MSG => {
+            let hdrop = wparam.0 as isize;
+            let count = unsafe { DragQueryFileW(hdrop, 0xFFFF_FFFF, std::ptr::null_mut(), 0) };
+            let mut stashed_name: Option<String> = None;
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow().as_ref() {
+                    for i in 0..count {
+                        let len = unsafe { DragQueryFileW(hdrop, i, std::ptr::null_mut(), 0) };
+                        if len == 0 {
+                            continue;
+                        }
+                        let mut buf = vec![0u16; (len + 1) as usize];
+                        unsafe { DragQueryFileW(hdrop, i, buf.as_mut_ptr(), len + 1) };
+                        let path = String::from_utf16_lossy(&buf[..len as usize]);
+                        if let Ok(item) = h.state.db.add_stash_path(&path) {
+                            stashed_name = Some(item.name);
+                        }
+                    }
+                    if let Some(name) = stashed_name.take() {
+                        let now_ms = chrono::Utc::now().timestamp_millis() as u64;
+                        let body = if count > 1 {
+                            format!("{name} +{} more · open Home", count - 1)
+                        } else {
+                            format!("{name} · open Home")
+                        };
+                        h.state.data.lock().unwrap().toast = Some((
+                            crate::models::NotificationItem {
+                                id: format!("stash:{now_ms}"),
+                                app_name: "Tishrīn".into(),
+                                title: "Stashed".into(),
+                                body,
+                                timestamp_ms: now_ms as i64,
+                                otp_code: None,
+                                otp_expires_ms: None,
+                            },
+                            now_ms + 4500,
+                        ));
+                    }
+                }
+            });
+            unsafe { DragFinish(hdrop) };
+            render_bar();
             LRESULT(0)
         }
         WM_APP_QUIT => {
@@ -1035,6 +1091,15 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                             PanelKind::Currency => {
                                 if vk == VK_BACK.0 { d.widgets_ui.cur_amount.pop(); }
                             }
+                            PanelKind::Calendar => {
+                                if vk == VK_BACK.0 { h.panel.cal_input.pop(); }
+                                else if vk == VK_RETURN.0 && !h.panel.cal_input.trim().is_empty() {
+                                    if let Some(ev) = panel::parse_nl_event(&h.panel.cal_input) {
+                                        let _ = h.state.db.add_event(ev);
+                                        h.panel.cal_input.clear();
+                                    }
+                                }
+                            }
                             PanelKind::ColorPicker => {
                                 if vk == VK_RETURN.0 {
                                     let (r, g, b) = d.widgets_ui.picker_rgb;
@@ -1082,6 +1147,9 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                                 }
                                 PanelKind::Currency if c.is_ascii_digit() || c == '.' => {
                                     h.state.data.lock().unwrap().widgets_ui.cur_amount.push(c);
+                                }
+                                PanelKind::Calendar => {
+                                    h.panel.cal_input.push(c);
                                 }
                                 _ => {}
                             }
@@ -1131,6 +1199,44 @@ unsafe extern "system" fn switcher_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
             }
             LRESULT(0)
         }
+        WM_LBUTTONDOWN => {
+            let x = (lparam.0 & 0xFFFF) as i16 as f32;
+            let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            let mut hide = false;
+            let mut redraw = false;
+            HOST.with(|cell| {
+                let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                if let Some(h) = guard.as_mut() {
+                    if h.switcher.on_click(x, y) {
+                        hide = true;
+                    } else if h.switcher.visible {
+                        h.switcher.render(hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
+                        redraw = true;
+                    }
+                }
+            });
+            let _ = redraw;
+            if hide {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            let ch = char::from_u32(wparam.0 as u32);
+            HOST.with(|cell| {
+                let Ok(mut guard) = cell.try_borrow_mut() else { return };
+                if let Some(h) = guard.as_mut() {
+                    if let Some(c) = ch {
+                        if !c.is_control() {
+                            h.switcher.filter.push(c);
+                            h.switcher.selected = 0;
+                            h.switcher.render(hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
             let mut hide = false;
@@ -1143,9 +1249,26 @@ unsafe extern "system" fn switcher_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM,
                     } else if vk == VK_RETURN.0 {
                         h.switcher.confirm();
                         hide = true;
+                    } else if vk == VK_TAB_KEY {
+                        let list_len = h.switcher.filtered().len();
+                        if list_len > 0 {
+                            h.switcher.selected = (h.switcher.selected + 1) % list_len;
+                            h.switcher.render(hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
+                        }
+                    } else if vk == VK_BACK.0 {
+                        h.switcher.filter.pop();
+                        h.switcher.selected = 0;
+                        h.switcher.render(hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
+                    } else if vk == VK_DELETE_KEY {
+                        h.switcher.close_selected();
+                        if !h.switcher.visible {
+                            hide = true;
+                        } else {
+                            h.switcher.render(hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
+                        }
                     } else if (b'1' as u16..=b'9' as u16).contains(&vk) {
                         let idx = (vk - b'1' as u16) as usize;
-                        if idx < h.switcher.windows.len() {
+                        if idx < h.switcher.filtered().len() {
                             h.switcher.selected = idx;
                             h.switcher.confirm();
                             hide = true;
