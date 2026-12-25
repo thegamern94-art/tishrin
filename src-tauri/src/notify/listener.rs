@@ -92,6 +92,50 @@ pub fn poll_windows_notifications() -> Vec<NotificationItem> {
     fresh
 }
 
+#[cfg(windows)]
+pub fn notification_access_status() -> &'static str {
+    use windows::UI::Notifications::Management::{
+        UserNotificationListener, UserNotificationListenerAccessStatus,
+    };
+    let Ok(listener) = UserNotificationListener::Current() else {
+        return "unavailable";
+    };
+    match listener.GetAccessStatus() {
+        Ok(UserNotificationListenerAccessStatus::Allowed) => "allowed",
+        Ok(UserNotificationListenerAccessStatus::Denied) => "denied",
+        Ok(UserNotificationListenerAccessStatus::Unspecified) => "unspecified",
+        _ => "unavailable",
+    }
+}
+
+#[cfg(not(windows))]
+pub fn notification_access_status() -> &'static str {
+    "unavailable"
+}
+
+#[cfg(windows)]
+pub fn remove_windows_notification(id: &str) {
+    use windows::UI::Notifications::Management::UserNotificationListener;
+    let Ok(num_id) = id.parse::<u32>() else { return };
+    if let Ok(listener) = UserNotificationListener::Current() {
+        let _ = listener.RemoveNotification(num_id);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn remove_windows_notification(_id: &str) {}
+
+#[cfg(windows)]
+pub fn clear_all_windows_notifications() {
+    use windows::UI::Notifications::Management::UserNotificationListener;
+    if let Ok(listener) = UserNotificationListener::Current() {
+        let _ = listener.ClearNotifications();
+    }
+}
+
+#[cfg(not(windows))]
+pub fn clear_all_windows_notifications() {}
+
 #[cfg(not(windows))]
 pub fn poll_windows_notifications() -> Vec<NotificationItem> {
     Vec::new()

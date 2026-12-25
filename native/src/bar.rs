@@ -17,7 +17,10 @@ pub struct BarView {
     pub pill_w: f32,
     pub pill_w_vel: f32,
     pub last_pill_text: String,
+    pub old_pill_text: String,
     pub text_fade: f32,
+    pub last_pill_mode: u8,
+    pub state_flare: f32,
     pub marquee_t: f32,
     pub pill_animating: bool,
     pub mouse_x: f32,
@@ -49,7 +52,10 @@ impl BarView {
             pill_w: 170.0,
             pill_w_vel: 0.0,
             last_pill_text: String::new(),
+            old_pill_text: String::new(),
             text_fade: 1.0,
+            last_pill_mode: 0,
+            state_flare: 0.0,
             marquee_t: 0.0,
             pill_animating: false,
             mouse_x: -1000.0,
@@ -65,8 +71,8 @@ impl BarView {
     fn spring_pill_w(&mut self, target_w: f32) -> f32 {
         let dt = self.dt.clamp(0.001, 0.033);
         let disp = target_w - self.pill_w;
-        // Critically damped spring for liquid, overshoot-free glass morphing
-        let accel = disp * 240.0 - self.pill_w_vel * 26.0;
+        // Oriel-style elastic Dynamic Island spring (zeta ~0.60: snappy expand + soft fluid cushion)
+        let accel = disp * 320.0 - self.pill_w_vel * 21.5;
         self.pill_w_vel += accel * dt;
         self.pill_w += self.pill_w_vel * dt;
         if disp.abs() < 0.25 && self.pill_w_vel.abs() < 0.8 {
@@ -79,23 +85,91 @@ impl BarView {
         self.pill_w.max(64.0)
     }
 
-    fn update_pill_text(&mut self, txt: &str) -> (f32, f32) {
+    fn trigger_pill_mode(&mut self, mode: u8) {
         let dt = self.dt.clamp(0.001, 0.033);
-        if txt != self.last_pill_text {
-            self.last_pill_text = txt.to_string();
-            self.text_fade = 0.0;
-            self.marquee_t = 0.0;
-        } else {
-            self.marquee_t += dt;
-            if self.text_fade < 1.0 {
-                self.text_fade = (self.text_fade + dt * 5.2).min(1.0);
+        if mode != self.last_pill_mode {
+            self.last_pill_mode = mode;
+            self.state_flare = 1.0;
+            self.pill_animating = true;
+        } else if self.state_flare > 0.0 {
+            self.state_flare = (self.state_flare - dt * 1.35).max(0.0);
+            if self.state_flare > 0.01 {
                 self.pill_animating = true;
             }
         }
-        // Smooth ease-out cubic alpha + 3.5px micro-lift
+    }
+
+    fn draw_pill_flare(&self, p: &Painter, cr: Rect, accent: Color, accent2: Color) {
+        if self.state_flare <= 0.01 {
+            return;
+        }
+        let f = self.state_flare * self.state_flare; // smooth ease-out glow decay
+        let rad = cr.h / 2.0;
+        let outer = Rect::new(cr.x - 1.5, cr.y - 1.5, cr.w + 3.0, cr.h + 3.0);
+        p.stroke_rounded(outer, rad + 1.5, accent.with_alpha(0.32 * f), 3.0);
+        p.stroke_rounded(cr, rad, accent2.with_alpha(0.75 * f), 1.4);
+    }
+
+    fn draw_slot_text(
+        &self,
+        p: &mut Painter,
+        clip_r: Rect,
+        txt: &str,
+        scroll: f32,
+        pill_y: f32,
+        pill_h: f32,
+        size: f32,
+        weight: u32,
+        color: Color,
+    ) {
+        let t = self.text_fade.clamp(0.0, 1.0);
+        let inv = 1.0 - t;
+        let eased = 1.0 - inv * inv * inv;
+        let in_lift = (1.0 - eased) * 9.0;
+        p.push_clip(clip_r);
+        if t < 0.99 && !self.old_pill_text.is_empty() && self.old_pill_text != txt {
+            let out_alpha = (1.0 - t) * (1.0 - t);
+            let out_lift = -eased * 9.0;
+            p.draw_text_unclipped(
+                &self.old_pill_text,
+                clip_r.x,
+                pill_y + out_lift,
+                pill_h,
+                size,
+                weight,
+                color.with_alpha(color.a * out_alpha),
+            );
+        }
+        p.draw_text_unclipped(
+            txt,
+            clip_r.x - scroll,
+            pill_y + in_lift,
+            pill_h,
+            size,
+            weight,
+            color.with_alpha(color.a * eased),
+        );
+        p.pop_clip();
+    }
+
+    fn update_pill_text(&mut self, txt: &str) -> (f32, f32) {
+        let dt = self.dt.clamp(0.001, 0.033);
+        if txt != self.last_pill_text {
+            self.old_pill_text = std::mem::replace(&mut self.last_pill_text, txt.to_string());
+            self.text_fade = 0.0;
+            self.marquee_t = 0.0;
+            self.state_flare = self.state_flare.max(0.72);
+            self.pill_animating = true;
+        } else {
+            self.marquee_t += dt;
+            if self.text_fade < 1.0 {
+                self.text_fade = (self.text_fade + dt * 3.8).min(1.0);
+                self.pill_animating = true;
+            }
+        }
         let inv = 1.0 - self.text_fade;
         let eased = 1.0 - inv * inv * inv;
-        (eased, (1.0 - eased) * 3.5)
+        (eased, (1.0 - eased) * 9.0)
     }
 
     /// Ping-pong marquee offset in pixels when text exceeds viewport width.
@@ -880,52 +954,59 @@ impl BarView {
             // ==================== CENTER DYNAMIC PILL ====================
             let center_x = w as f32 / 2.0;
             if let Some((ref note, _)) = toast {
-                let txt = if note.title.is_empty() {
+                let core = if note.title.is_empty() {
                     note.body.clone()
+                } else if note.body.is_empty() {
+                    note.title.clone()
                 } else {
                     format!("{} · {}", note.title, note.body)
                 };
-                let (alpha, lift) = self.update_pill_text(&txt);
+                let txt = if !note.app_name.is_empty()
+                    && !core.to_lowercase().starts_with(&note.app_name.to_lowercase())
+                {
+                    format!("{}: {core}", note.app_name)
+                } else {
+                    core
+                };
+                self.trigger_pill_mode(2);
+                let _ = self.update_pill_text(&txt);
                 let full_tw = p.gfx.measure_text(&txt, 11.5, 500);
-                let max_view = 340.0;
+                let max_view = 320.0;
                 let view_w = full_tw.min(max_view);
-                let target_w = (view_w + 38.0).max(160.0);
+                let target_w = (view_w + 68.0).max(180.0);
                 let cw = self.spring_pill_w(target_w);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, accent, accent2, false);
+                self.draw_pill_flare(&p, cr, accent, accent2);
                 p.fill_circle(cr.x + 15.0, pill_y + pill_h / 2.0, 4.0, accent);
-                let clip_r = Rect::new(cr.x + 26.0, pill_y, (cw - 38.0).max(1.0), pill_h);
+                let clip_r = Rect::new(cr.x + 26.0, pill_y, (cw - 60.0).max(1.0), pill_h);
                 let scroll = self.marquee_offset(full_tw, clip_r.w);
-                p.push_clip(clip_r);
-                p.draw_text_unclipped(
-                    &txt,
-                    clip_r.x - scroll,
-                    pill_y + lift,
-                    pill_h,
-                    11.5,
-                    500,
-                    Color::WHITE.with_alpha(alpha),
-                );
-                p.pop_clip();
+                self.draw_slot_text(&mut p, clip_r, &txt, scroll, pill_y, pill_h, 11.5, 500, Color::WHITE);
                 let toast_id = if note.id.starts_with("upd:") {
                     "p:about"
                 } else {
                     "p:alerts"
                 };
-                self.hits.push(HitRegion { rect: cr, id: toast_id.into(), tooltip: None });
+                let body_r = Rect::new(cr.x, cr.y, (cr.w - 30.0).max(1.0), cr.h);
+                self.hits.push(HitRegion { rect: body_r, id: toast_id.into(), tooltip: Some("Open Notifications".into()) });
+                let xr = Rect::new(cr.x + cr.w - 28.0, pill_y + 7.0, 22.0, 22.0);
+                let x_hov = self.hover_id.as_deref() == Some("toast:dismiss");
+                p.fill_circle(xr.x + 11.0, xr.y + 11.0, 10.5, if x_hov { Color::rgba(255, 255, 255, 0.24) } else { Color::rgba(255, 255, 255, 0.12) });
+                p.icon_close(xr.x + 11.0, xr.y + 11.0, 8.5, Color::WHITE);
+                self.hits.push(HitRegion { rect: xr, id: "toast:dismiss".into(), tooltip: Some("Dismiss".into()) });
             } else if let Some(ref tm) = timer {
                 let m = tm.remaining_secs / 60;
                 let s = tm.remaining_secs % 60;
                 let txt = format!("{}  {m:02}:{s:02}", tm.label);
-                let (alpha, lift) = self.update_pill_text(&tm.label);
+                self.trigger_pill_mode(3);
+                let _ = self.update_pill_text(&tm.label);
                 let tw = p.gfx.measure_text(&txt, 12.0, 600);
                 let cw = self.spring_pill_w((tw + 80.0).max(150.0));
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, Color::AMBER, accent2, false);
+                self.draw_pill_flare(&p, cr, Color::AMBER, accent2);
                 let clip_r = Rect::new(cr.x + 14.0, pill_y, (cw - 74.0).max(1.0), pill_h);
-                p.push_clip(clip_r);
-                p.draw_text_unclipped(&txt, clip_r.x, pill_y + lift, pill_h, 12.0, 600, Color::AMBER.with_alpha(alpha));
-                p.pop_clip();
+                self.draw_slot_text(&mut p, clip_r, &txt, 0.0, pill_y, pill_h, 12.0, 600, Color::AMBER);
                 let pr = Rect::new(cr.x + cr.w - 54.0, pill_y + 7.0, 22.0, 22.0);
                 p.fill_circle(pr.x + 11.0, pr.y + 11.0, 11.0, Color::rgba(255, 255, 255, 0.14));
                 if tm.running {
@@ -945,7 +1026,8 @@ impl BarView {
                     .as_deref()
                     .filter(|s| !s.is_empty())
                     .unwrap_or(&m.title);
-                let (alpha, lift) = self.update_pill_text(txt);
+                self.trigger_pill_mode(1);
+                let _ = self.update_pill_text(txt);
                 let full_tw = p.gfx.measure_text(txt, 11.5, 500);
                 let max_view = 260.0;
                 let view_w = full_tw.min(max_view);
@@ -955,8 +1037,11 @@ impl BarView {
                 let cw = self.spring_pill_w(target_w);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));
+                self.draw_pill_flare(&p, cr, accent, accent2);
                 let mut cx = cr.x + 8.0;
                 if let Some(ref cov) = m.cover_data_url {
+                    let pulse = 0.22 + 0.10 * (self.anim_t * 3.6).sin().abs();
+                    p.fill_circle(cx + 10.0, pill_y + pill_h / 2.0, 14.0, accent.with_alpha(pulse));
                     if let Some(bmp) = self.surface.get_or_load_data_url(&format!("cov:{}", m.title), cov) {
                         p.draw_bitmap_rounded(&bmp, Rect::new(cx, pill_y + 8.0, 20.0, 20.0), 5.0);
                     }
@@ -973,40 +1058,36 @@ impl BarView {
                 let avail_w = (eq_x - 10.0 - cx).max(1.0);
                 let clip_r = Rect::new(cx, pill_y, avail_w, pill_h);
                 let scroll = self.marquee_offset(full_tw, max_view.min(avail_w));
-                p.push_clip(clip_r);
-                p.draw_text_unclipped(
-                    txt,
-                    clip_r.x - scroll,
-                    pill_y + lift,
-                    pill_h,
-                    11.5,
-                    500,
-                    Color::WHITE.with_alpha(alpha),
-                );
-                p.pop_clip();
-                p.icon_eq(eq_x, pill_y + pill_h / 2.0, self.anim_t * 1.35, accent);
+                self.draw_slot_text(&mut p, clip_r, txt, scroll, pill_y, pill_h, 11.5, 500, Color::WHITE);
+                p.icon_eq(eq_x, pill_y + pill_h / 2.0, self.anim_t * 1.9, accent2);
                 self.hits.push(HitRegion { rect: cr, id: "p:home".into(), tooltip: Some(m.title.clone()) });
             } else if let Some(ev_txt) = next_upcoming_meeting(&state.db, now) {
+                self.trigger_pill_mode(4);
+                let _ = self.update_pill_text(&ev_txt);
                 let tw = p.gfx.measure_text(&ev_txt, 11.5, 600);
                 let target_w = (tw + 38.0).clamp(150.0, 320.0);
                 let cw = self.spring_pill_w(target_w);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:calendar"));
+                self.draw_pill_flare(&p, cr, accent, accent2);
                 p.fill_circle(cr.x + 15.0, pill_y + pill_h / 2.0, 3.8, accent);
-                p.draw_text(&ev_txt, Rect::new(cr.x + 25.0, pill_y, cr.w - 34.0, pill_h), 11.5, 600, Color::WHITE, Align::Left, false);
+                let clip_r = Rect::new(cr.x + 25.0, pill_y, (cr.w - 34.0).max(1.0), pill_h);
+                self.draw_slot_text(&mut p, clip_r, &ev_txt, 0.0, pill_y, pill_h, 11.5, 600, Color::WHITE);
                 self.hits.push(HitRegion { rect: cr, id: "p:calendar".into(), tooltip: Some("Upcoming meeting".into()) });
             } else {
                 // Resting pill with living, high-FPS animated Tishrīn mascot
                 let date_str = now.format("%e %a").to_string().trim().to_string();
                 let time_str = format_time_short(now, cfg.time_format_24h);
                 let txt = format!("{date_str}  {time_str}");
-                let (alpha, lift) = self.update_pill_text(&txt);
+                self.trigger_pill_mode(0);
+                let _ = self.update_pill_text(&txt);
                 let tw = p.gfx.measure_text(&txt, 12.0, 600);
                 let mw = if cfg.mascot_enabled { 38.0 } else { 0.0 };
                 let target_w = 14.0 + mw + tw + 18.0;
                 let cw = self.spring_pill_w(target_w);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));
+                self.draw_pill_flare(&p, cr, accent, accent2);
                 let mut cx = cr.x + 12.0;
                 if cfg.mascot_enabled {
                     let hr = now.hour();
@@ -1018,9 +1099,7 @@ impl BarView {
                     cx += 38.0;
                 }
                 let clip_r = Rect::new(cx, pill_y, (cr.x + cr.w - 10.0 - cx).max(1.0), pill_h);
-                p.push_clip(clip_r);
-                p.draw_text_unclipped(&txt, clip_r.x, pill_y + lift, pill_h, 12.0, 600, Color::WHITE.with_alpha(alpha));
-                p.pop_clip();
+                self.draw_slot_text(&mut p, clip_r, &txt, 0.0, pill_y, pill_h, 12.0, 600, Color::WHITE);
                 self.hits.push(HitRegion { rect: cr, id: "p:home".into(), tooltip: Some("Tishrīn Home".into()) });
             }
         }
@@ -1233,6 +1312,11 @@ pub fn handle_direct_bar_action(state: &Arc<AppState>, id: &str) -> bool {
             } else {
                 let _ = win32::tray::launch_target("ms-settings:regionlanguage");
             }
+            true
+        }
+        "toast:dismiss" => {
+            state.data.lock().unwrap().toast = None;
+            state.notify_redraw();
             true
         }
         "t:toggle" => {

@@ -26,6 +26,9 @@ pub struct PanelView {
     pub dragging_bri: bool,
     pub wp_scroll_y: f32,
     pub wp_max_scroll: f32,
+    pub alerts_scroll_y: f32,
+    pub alerts_max_scroll: f32,
+    pub alerts_filter: u8, // 0=All, 1=Active, 2=Muted
     pub x: i32,
     pub y: i32,
     pub w: i32,
@@ -51,6 +54,9 @@ impl PanelView {
             dragging_bri: false,
             wp_scroll_y: 0.0,
             wp_max_scroll: 0.0,
+            alerts_scroll_y: 0.0,
+            alerts_max_scroll: 0.0,
+            alerts_filter: 0,
             x: 0,
             y: BAR_HEIGHT + 8,
             w: 400,
@@ -100,7 +106,7 @@ impl PanelView {
             PanelKind::Wallpaper => (560, 430),
             PanelKind::Settings => (560, 548),
             PanelKind::Calendar => (544, 412),
-            PanelKind::Alerts => (380, 380),
+            PanelKind::Alerts => (408, 496),
             PanelKind::Stopwatch => (368, 396),
             PanelKind::Pomodoro => (380, 318),
             PanelKind::Countdown => (380, 412),
@@ -185,22 +191,39 @@ impl PanelView {
         }
     }
 
-    /// Zero-redraw entrance animation (ease-out cubic slide + fade via UpdateLayeredWindow).
+    /// Fluid Dynamic Island entrance morph (springy ease-out-back slide + fade + rf-glass opacity).
     pub fn step_anim(&mut self, hwnd: HWND, dt: f32) -> bool {
         if self.kind == PanelKind::None || self.anim_t >= 1.0 {
             return false;
         }
-        self.anim_t = (self.anim_t + dt / 0.16).min(1.0);
-        let inv = 1.0 - self.anim_t;
-        let eased = 1.0 - inv * inv * inv;
-        self.anim_alpha = (eased * 255.0).round() as u8;
-        let slide = ((1.0 - eased) * 8.0).round() as i32;
+        self.anim_t = (self.anim_t + dt / 0.24).min(1.0);
+        let t = self.anim_t;
+        let inv = 1.0 - t;
+        // Ease-out cubic for opacity, gentle ease-out-back overshoot for slide
+        let alpha_eased = 1.0 - inv * inv * inv;
+        let c1 = 1.35;
+        let c3 = c1 + 1.0;
+        let slide_eased = 1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2);
+        self.anim_alpha = (alpha_eased * 255.0).round().clamp(0.0, 255.0) as u8;
+        let slide = ((1.0 - slide_eased) * 18.0).round() as i32;
         let py = if self.slide_from_top { self.y - slide } else { self.y + slide };
+        let clip = if self.anim_t >= 0.995 {
+            None
+        } else {
+            let h_frac = slide_eased.clamp(0.22, 1.0);
+            if self.slide_from_top {
+                Some([0.0, 0.0, self.w as f32, self.h as f32 * h_frac])
+            } else {
+                let top = self.h as f32 * (1.0 - h_frac);
+                Some([0.0, top, self.w as f32, self.h as f32])
+            }
+        };
         self.surface.present_only(hwnd, self.x, py, self.anim_alpha);
         rf_glass::set_effects(
             hwnd.0 as isize,
             rf_glass::GlassEffects {
-                opacity: eased,
+                opacity: alpha_eased,
+                clip_rect: clip,
                 ..Default::default()
             },
         );
@@ -1014,9 +1037,13 @@ impl PanelView {
         let hr = chrono::Timelike::hour(&now);
         let greet = if hr < 12 { "Good morning" } else if hr < 18 { "Good afternoon" } else { "Good evening" };
         p.draw_text(&format!("{greet}, {}", cfg.user_name), Rect::new(18.0, 16.0, 260.0, 26.0), 17.0, 600, Color::WHITE, Align::Left, false);
+        let bell_r = Rect::new(w - 78.0, 16.0, 28.0, 28.0);
+        p.fill_circle(bell_r.x + 14.0, bell_r.y + 14.0, 14.0, Color::CARD);
+        p.icon_bell(bell_r.x + 14.0, bell_r.y + 14.0, 14.0, Color::INK2);
+        self.hits.push(HitRegion { rect: bell_r, id: "open:alerts".into(), tooltip: Some("Notifications".into()) });
         if cfg.mascot_enabled {
             if let Some(bmp) = self.surface.get_or_load_bytes("m:idle", MASCOT_IDLE) {
-                p.draw_bitmap(&bmp, Rect::new(w - 86.0, 21.0, 32.0, 18.0));
+                p.draw_bitmap(&bmp, Rect::new(w - 118.0, 21.0, 32.0, 18.0));
             }
         }
         let set_r = Rect::new(w - 44.0, 16.0, 28.0, 28.0);
@@ -1712,19 +1739,185 @@ impl PanelView {
         }
     }
 
-    fn draw_alerts(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32) {
-        p.draw_text("Notifications", Rect::new(18.0, 14.0, w - 36.0, 24.0), 15.0, 600, Color::WHITE, Align::Left, false);
-        let list = state.db.list_notifications().unwrap_or_default();
-        if list.is_empty() {
-            p.draw_text("No recent notifications.", Rect::new(18.0, 56.0, w - 36.0, 24.0), 12.5, 400, Color::INK3, Align::Left, false);
+    fn draw_alerts(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32) {
+        let (accent, cfg, dnd) = {
+            let d = state.data.lock().unwrap();
+            let acc = Color::from_hex(&d.theme.accent, 1.0);
+            let dnd = d.controls.as_ref().map(|c| c.dnd).unwrap_or(false);
+            (acc, d.config.clone(), dnd)
+        };
+        let all_list = state.db.list_notifications().unwrap_or_default();
+        let is_muted = |app: &str| cfg.muted_notification_apps.iter().any(|m| m.eq_ignore_ascii_case(app));
+
+        // Header row
+        p.draw_text("Notifications", Rect::new(18.0, 14.0, 140.0, 26.0), 16.0, 600, Color::WHITE, Align::Left, false);
+        let cnt_txt = all_list.len().to_string();
+        let cnt_r = Rect::new(124.0, 18.0, 26.0, 18.0);
+        p.fill_rounded(cnt_r, 9.0, Color::rgba(255, 255, 255, 0.08));
+        p.draw_text(&cnt_txt, cnt_r, 10.0, 600, Color::INK2, Align::Center, false);
+
+        // Right header controls: DND, Test, Clear all
+        let clear_r = Rect::new(w - 82.0, 15.0, 64.0, 24.0);
+        p.fill_rounded(clear_r, 12.0, if self.hover_id.as_deref() == Some("notif:clear") { Color::rgba(244, 63, 94, 0.28) } else { Color::rgba(255, 255, 255, 0.07) });
+        p.draw_text("Clear all", clear_r, 10.5, 500, if all_list.is_empty() { Color::INK3 } else { Color::WHITE }, Align::Center, false);
+        if !all_list.is_empty() {
+            self.hits.push(HitRegion { rect: clear_r, id: "notif:clear".into(), tooltip: Some("Clear history & Windows Action Center".into()) });
+        }
+
+        let test_r = Rect::new(w - 134.0, 15.0, 46.0, 24.0);
+        p.fill_rounded(test_r, 12.0, if self.hover_id.as_deref() == Some("notif:test") { Color::CARD_HOVER } else { Color::rgba(255, 255, 255, 0.07) });
+        p.draw_text("Test", test_r, 10.5, 500, Color::INK2, Align::Center, false);
+        self.hits.push(HitRegion { rect: test_r, id: "notif:test".into(), tooltip: Some("Send a test pill toast".into()) });
+
+        let dnd_r = Rect::new(w - 190.0, 15.0, 50.0, 24.0);
+        p.fill_rounded(dnd_r, 12.0, if dnd { accent.with_alpha(0.92) } else if self.hover_id.as_deref() == Some("qca:dnd") { Color::CARD_HOVER } else { Color::rgba(255, 255, 255, 0.07) });
+        p.draw_text("DND", dnd_r, 10.5, 600, if dnd { Color::rgb(12, 13, 18) } else { Color::INK2 }, Align::Center, false);
+        self.hits.push(HitRegion { rect: dnd_r, id: "qca:dnd".into(), tooltip: Some("Silence live toast popups".into()) });
+
+        // Controls strip: Popups On/Off, Toast duration, Filter tabs
+        let mut cy = 48.0;
+        let pop_r = Rect::new(18.0, cy, 86.0, 24.0);
+        p.fill_rounded(pop_r, 12.0, if cfg.show_toast_popups { Color::rgba(52, 211, 153, 0.16) } else { Color::rgba(255, 255, 255, 0.06) });
+        p.fill_circle(pop_r.x + 11.0, pop_r.y + 12.0, 3.0, if cfg.show_toast_popups { Color::EMERALD } else { Color::INK3 });
+        p.draw_text(if cfg.show_toast_popups { "Popups on" } else { "Popups off" }, Rect::new(pop_r.x + 18.0, pop_r.y, pop_r.w - 22.0, pop_r.h), 10.0, 500, if cfg.show_toast_popups { Color::WHITE } else { Color::INK3 }, Align::Left, false);
+        self.hits.push(HitRegion { rect: pop_r, id: "notif:popups".into(), tooltip: Some("Toggle center pill popups".into()) });
+
+        let dur_r = Rect::new(110.0, cy, 52.0, 24.0);
+        p.fill_rounded(dur_r, 12.0, if self.hover_id.as_deref() == Some("notif:dur") { Color::CARD_HOVER } else { Color::rgba(255, 255, 255, 0.07) });
+        p.draw_text(&format!("{}s", cfg.toast_duration_secs), dur_r, 10.0, 600, Color::WHITE, Align::Center, false);
+        self.hits.push(HitRegion { rect: dur_r, id: "notif:dur".into(), tooltip: Some("Cycle toast duration (3s / 5s / 8s / 12s)".into()) });
+
+        // Filter pills on right: All | Active | Muted
+        let filters = [(0u8, "All"), (1u8, "Active"), (2u8, "Muted")];
+        let mut fx = w - 18.0 - (48.0 * 3.0 + 8.0);
+        for (idx, lbl) in filters {
+            let fr = Rect::new(fx, cy, 48.0, 24.0);
+            let on = self.alerts_filter == idx;
+            p.fill_rounded(fr, 12.0, if on { Color::WHITE } else { Color::rgba(255, 255, 255, 0.06) });
+            p.draw_text(lbl, fr, 10.0, if on { 600 } else { 500 }, if on { Color::rgb(12, 13, 18) } else { Color::INK2 }, Align::Center, false);
+            self.hits.push(HitRegion { rect: fr, id: format!("notif:flt:{idx}"), tooltip: None });
+            fx += 52.0;
+        }
+        cy += 34.0;
+
+        // Honest Windows Notification Access banner when not allowed
+        let access = crate::notify::listener::notification_access_status();
+        if access != "allowed" {
+            let br = Rect::new(18.0, cy, w - 36.0, 38.0);
+            p.fill_rounded(br, 10.0, Color::rgba(245, 158, 11, 0.14));
+            p.stroke_rounded(br, 10.0, Color::rgba(245, 158, 11, 0.40), 1.0);
+            p.draw_text("Windows access needed to mirror app alerts", Rect::new(br.x + 12.0, br.y + 4.0, br.w - 102.0, 30.0), 10.5, 500, Color::rgb(253, 224, 71), Align::Left, false);
+            let gr = Rect::new(br.x + br.w - 86.0, br.y + 7.0, 76.0, 24.0);
+            p.fill_rounded(gr, 8.0, Color::rgba(245, 158, 11, 0.90));
+            p.draw_text("Settings →", gr, 10.0, 600, Color::rgb(12, 13, 18), Align::Center, false);
+            self.hits.push(HitRegion { rect: gr, id: "notif:win_settings".into(), tooltip: Some("Open Windows Notification Settings".into()) });
+            cy += 48.0;
+        }
+
+        p.line(18.0, cy, w - 18.0, cy, Color::rgba(255, 255, 255, 0.08), 1.0);
+        cy += 10.0;
+
+        let filtered: Vec<_> = all_list
+            .into_iter()
+            .filter(|n| match self.alerts_filter {
+                1 => !is_muted(&n.app_name),
+                2 => is_muted(&n.app_name),
+                _ => true,
+            })
+            .collect();
+
+        let view_h = (h - cy - 34.0).max(60.0);
+        let card_h = 78.0;
+        let gap = 8.0;
+        let content_h = filtered.len() as f32 * (card_h + gap);
+        self.alerts_max_scroll = (content_h - view_h).max(0.0);
+        self.alerts_scroll_y = self.alerts_scroll_y.clamp(0.0, self.alerts_max_scroll);
+
+        if filtered.is_empty() {
+            let msg = match self.alerts_filter {
+                2 => "No muted notifications.",
+                1 => "No active notifications.",
+                _ => "You're all caught up.\nClick Test above to preview a pill toast.",
+            };
+            p.draw_text(msg, Rect::new(28.0, cy + 40.0, w - 56.0, 56.0), 12.0, 400, Color::INK3, Align::Center, true);
         } else {
-            for (i, n) in list.iter().take(6).enumerate() {
-                let r = Rect::new(18.0, 54.0 + i as f32 * 48.0, w - 36.0, 42.0);
-                p.fill_rounded(r, 11.0, Color::CARD);
-                p.draw_text(&n.title, Rect::new(r.x + 12.0, r.y + 4.0, r.w - 24.0, 18.0), 11.5, 600, Color::WHITE, Align::Left, false);
-                p.draw_text(&n.body, Rect::new(r.x + 12.0, r.y + 22.0, r.w - 24.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let clip_r = Rect::new(14.0, cy, w - 28.0, view_h);
+            p.push_clip(clip_r);
+            for (i, n) in filtered.iter().enumerate() {
+                let ry = cy + i as f32 * (card_h + gap) - self.alerts_scroll_y;
+                if ry + card_h < cy - 4.0 || ry > cy + view_h + 4.0 {
+                    continue;
+                }
+                let muted = is_muted(&n.app_name);
+                let r = Rect::new(18.0, ry, w - 36.0, card_h);
+                p.fill_rounded(r, 12.0, if muted { Color::rgba(255, 255, 255, 0.03) } else { Color::rgba(255, 255, 255, 0.06) });
+                p.stroke_rounded(r, 12.0, Color::rgba(255, 255, 255, 0.07), 1.0);
+
+                // App badge + name + relative time
+                let age_s = ((now_ms - n.timestamp_ms).max(0) / 1000) as u64;
+                let age = if age_s < 60 {
+                    "Just now".into()
+                } else if age_s < 3600 {
+                    format!("{}m ago", age_s / 60)
+                } else if age_s < 86400 {
+                    format!("{}h ago", age_s / 3600)
+                } else {
+                    format!("{}d ago", age_s / 86400)
+                };
+                p.fill_circle(r.x + 15.0, r.y + 15.0, 4.0, if muted { Color::INK3 } else { accent });
+                let app_lbl = if muted { format!("{} · Muted", n.app_name) } else { n.app_name.clone() };
+                p.draw_text(&app_lbl, Rect::new(r.x + 25.0, r.y + 6.0, 170.0, 16.0), 10.0, 600, if muted { Color::INK3 } else { Color::INK2 }, Align::Left, false);
+                p.draw_text(&age, Rect::new(r.x + r.w - 104.0, r.y + 6.0, 74.0, 16.0), 9.5, 400, Color::INK3, Align::Right, false);
+
+                // Dismiss single X button
+                let xr = Rect::new(r.x + r.w - 26.0, r.y + 6.0, 18.0, 18.0);
+                let x_id = format!("notif:del:{}", n.id);
+                if self.hover_id.as_deref() == Some(x_id.as_str()) {
+                    p.fill_circle(xr.x + 9.0, xr.y + 9.0, 9.0, Color::rgba(255, 255, 255, 0.16));
+                }
+                p.icon_close(xr.x + 9.0, xr.y + 9.0, 7.5, Color::INK2);
+                self.hits.push(HitRegion { rect: xr, id: x_id, tooltip: Some("Dismiss".into()) });
+
+                // Title & body
+                p.draw_text(&n.title, Rect::new(r.x + 12.0, r.y + 24.0, r.w - 24.0, 18.0), 12.0, 600, if muted { Color::INK2 } else { Color::WHITE }, Align::Left, false);
+                p.draw_text(&n.body, Rect::new(r.x + 12.0, r.y + 42.0, r.w - 140.0, 28.0), 10.5, 400, Color::INK3, Align::Left, true);
+
+                // Bottom-right quick action pills: Mute/Unmute & Copy
+                let copy_r = Rect::new(r.x + r.w - 58.0, r.y + r.h - 26.0, 48.0, 20.0);
+                let copy_id = format!("notif:copy:{}", n.id);
+                p.fill_rounded(copy_r, 6.0, if self.hover_id.as_deref() == Some(copy_id.as_str()) { Color::CARD_HOVER } else { Color::rgba(255, 255, 255, 0.08) });
+                p.draw_text("Copy", copy_r, 9.5, 500, Color::INK2, Align::Center, false);
+                self.hits.push(HitRegion { rect: copy_r, id: copy_id, tooltip: None });
+
+                let mute_r = Rect::new(r.x + r.w - 122.0, r.y + r.h - 26.0, 58.0, 20.0);
+                let mute_id = format!("notif:mute:{}", n.app_name);
+                p.fill_rounded(mute_r, 6.0, if muted { accent.with_alpha(0.24) } else if self.hover_id.as_deref() == Some(mute_id.as_str()) { Color::CARD_HOVER } else { Color::rgba(255, 255, 255, 0.08) });
+                p.draw_text(if muted { "Unmute" } else { "Mute app" }, mute_r, 9.5, 500, if muted { accent } else { Color::INK2 }, Align::Center, false);
+                self.hits.push(HitRegion { rect: mute_r, id: mute_id, tooltip: Some("Toggle popup mute for this app".into()) });
+            }
+            p.pop_clip();
+
+            // Subtle scrollbar indicator
+            if self.alerts_max_scroll > 1.0 {
+                let tx = w - 9.0;
+                p.fill_rounded(Rect::new(tx, cy, 3.0, view_h), 1.5, Color::rgba(255, 255, 255, 0.08));
+                let th = (view_h * (view_h / content_h)).clamp(24.0, view_h);
+                let ty = cy + (self.alerts_scroll_y / self.alerts_max_scroll) * (view_h - th);
+                p.fill_rounded(Rect::new(tx, ty, 3.0, th), 1.5, accent.with_alpha(0.75));
             }
         }
+
+        // Footer status / muted apps summary
+        let foot = if cfg.muted_notification_apps.is_empty() {
+            "Scroll for history · Dismiss syncs with Windows".into()
+        } else {
+            format!("Muted: {}", cfg.muted_notification_apps.join(", "))
+        };
+        p.draw_text(&foot, Rect::new(18.0, h - 26.0, w - 118.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+        let ws_r = Rect::new(w - 94.0, h - 28.0, 76.0, 20.0);
+        p.draw_text("Win settings →", ws_r, 10.0, 500, Color::INK2, Align::Right, false);
+        self.hits.push(HitRegion { rect: ws_r, id: "notif:win_settings".into(), tooltip: None });
     }
 
     pub fn hit_test(&self, x: f32, y: f32) -> Option<String> {
@@ -1743,6 +1936,78 @@ impl PanelView {
             "open:search" => self.open(PanelKind::Search, self.anchor_cx, state),
             "open:wallpaper" => self.open(PanelKind::Wallpaper, self.anchor_cx, state),
             "open:quick" => self.open(PanelKind::QuickControls, self.anchor_cx, state),
+            "open:alerts" => self.open(PanelKind::Alerts, self.anchor_cx, state),
+            "notif:clear" => {
+                let _ = state.db.clear_notifications();
+                state.data.lock().unwrap().toast = None;
+                std::thread::spawn(crate::notify::listener::clear_all_windows_notifications);
+                self.alerts_scroll_y = 0.0;
+            }
+            "notif:test" => {
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                let item = crate::models::NotificationItem {
+                    id: format!("test:{now_ms}"),
+                    app_name: "Tishrīn".into(),
+                    title: "Notification test".into(),
+                    body: "Pill popups & dismiss controls are working.".into(),
+                    timestamp_ms: now_ms,
+                    otp_code: None,
+                    otp_expires_ms: None,
+                };
+                let _ = state.db.record_notification(&item);
+                let mut d = state.data.lock().unwrap();
+                let dur_ms = d.config.toast_duration_secs.clamp(2, 30) * 1000;
+                d.toast = Some((item, now_ms as u64 + dur_ms));
+            }
+            "notif:popups" => {
+                let mut d = state.data.lock().unwrap();
+                d.config.show_toast_popups = !d.config.show_toast_popups;
+                if !d.config.show_toast_popups {
+                    d.toast = None;
+                }
+                let _ = crate::config::save_config(&d.config);
+            }
+            "notif:dur" => {
+                let mut d = state.data.lock().unwrap();
+                d.config.toast_duration_secs = match d.config.toast_duration_secs {
+                    0..=3 => 5,
+                    4..=5 => 8,
+                    6..=8 => 12,
+                    _ => 3,
+                };
+                let _ = crate::config::save_config(&d.config);
+            }
+            "notif:win_settings" => {
+                let _ = win32::tray::launch_target("ms-settings:notifications");
+            }
+            s if s.starts_with("notif:flt:") => {
+                self.alerts_filter = s[10..].parse().unwrap_or(0);
+                self.alerts_scroll_y = 0.0;
+            }
+            s if s.starts_with("notif:del:") => {
+                let id = s[10..].to_string();
+                let _ = state.db.delete_notification(&id);
+                std::thread::spawn(move || crate::notify::listener::remove_windows_notification(&id));
+            }
+            s if s.starts_with("notif:copy:") => {
+                let id = &s[11..];
+                if let Some(n) = state.db.list_notifications().unwrap_or_default().into_iter().find(|x| x.id == id) {
+                    let txt = if n.body.is_empty() { n.title } else { format!("{} — {}", n.title, n.body) };
+                    if let Ok(mut cb) = arboard::Clipboard::new() {
+                        let _ = cb.set_text(txt);
+                    }
+                }
+            }
+            s if s.starts_with("notif:mute:") => {
+                let app = s[11..].to_string();
+                let mut d = state.data.lock().unwrap();
+                if let Some(pos) = d.config.muted_notification_apps.iter().position(|m| m.eq_ignore_ascii_case(&app)) {
+                    d.config.muted_notification_apps.remove(pos);
+                } else {
+                    d.config.muted_notification_apps.push(app);
+                }
+                let _ = crate::config::save_config(&d.config);
+            }
             "open:todos" => self.open(PanelKind::Todos, self.anchor_cx, state),
             "open:stopwatch" => self.open(PanelKind::Stopwatch, self.anchor_cx, state),
             "open:pomodoro" => self.open(PanelKind::Pomodoro, self.anchor_cx, state),

@@ -1031,6 +1031,13 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                             d.widgets_ui.widgets_scroll = next;
                             scrolled = true;
                         }
+                    } else if h.panel.kind == PanelKind::Alerts {
+                        let next = (h.panel.alerts_scroll_y - delta * 0.55)
+                            .clamp(0.0, h.panel.alerts_max_scroll);
+                        if (next - h.panel.alerts_scroll_y).abs() > 0.5 {
+                            h.panel.alerts_scroll_y = next;
+                            scrolled = true;
+                        }
                     }
                 }
             });

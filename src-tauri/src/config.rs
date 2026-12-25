@@ -40,6 +40,10 @@ fn default_qc_actions() -> Vec<String> {
     ]
 }
 
+fn default_toast_secs() -> u64 {
+    5
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -85,6 +89,12 @@ pub struct AppConfig {
     pub auto_update: bool,
     #[serde(default)]
     pub use_tishrin_files: bool,
+    #[serde(default)]
+    pub muted_notification_apps: Vec<String>,
+    #[serde(default = "default_toast_secs")]
+    pub toast_duration_secs: u64,
+    #[serde(default = "default_true")]
+    pub show_toast_popups: bool,
 }
 
 impl Default for AppConfig {
@@ -162,6 +172,9 @@ impl Default for AppConfig {
             wallpaper_history: Vec::new(),
             auto_update: true,
             use_tishrin_files: false,
+            muted_notification_apps: Vec::new(),
+            toast_duration_secs: 5,
+            show_toast_popups: true,
         }
     }
 }

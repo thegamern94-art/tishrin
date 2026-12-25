@@ -536,7 +536,7 @@ impl AppState {
         {
             let st = self.clone();
             self.rt.spawn(async move {
-                let mut tick = tokio::time::interval(Duration::from_secs(6));
+                let mut tick = tokio::time::interval(Duration::from_secs(2));
                 loop {
                     tick.tick().await;
                     let fresh = tokio::task::spawn_blocking(notify::listener::poll_windows_notifications)
@@ -546,7 +546,15 @@ impl AppState {
                     let mut changed = false;
                     for item in fresh {
                         let _ = st.db.record_notification(&item);
-                        st.data.lock().unwrap().toast = Some((item, now_ms + 5500));
+                        let mut d = st.data.lock().unwrap();
+                        let dnd = d.controls.as_ref().map(|c| c.dnd).unwrap_or(false);
+                        let app_lc = item.app_name.to_lowercase();
+                        let muted = d.config.muted_notification_apps.iter().any(|m| m.eq_ignore_ascii_case(&app_lc));
+                        let show_pop = d.config.show_toast_popups;
+                        let dur_ms = d.config.toast_duration_secs.clamp(2, 30) * 1000;
+                        if show_pop && !dnd && !muted {
+                            d.toast = Some((item, now_ms + dur_ms));
+                        }
                         changed = true;
                     }
                     {

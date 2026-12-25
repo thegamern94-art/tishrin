@@ -1297,6 +1297,15 @@ impl<'a> Painter<'a> {
             );
         }
     }
+
+    pub fn icon_bell(&self, cx: f32, cy: f32, s: f32, c: Color) {
+        let hw = s * 0.30;
+        let top = cy - s * 0.30;
+        let bot = cy + s * 0.20;
+        self.stroke_rounded(Rect::new(cx - hw, top, hw * 2.0, bot - top), hw * 0.85, c, 1.4);
+        self.line(cx - hw * 1.25, bot, cx + hw * 1.25, bot, c, 1.5);
+        self.fill_circle(cx, bot + s * 0.14, s * 0.08, c);
+    }
 }
 
 #[derive(Clone, Copy)]
