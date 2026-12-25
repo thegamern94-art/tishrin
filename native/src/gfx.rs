@@ -1306,6 +1306,40 @@ impl<'a> Painter<'a> {
         self.line(cx - hw * 1.25, bot, cx + hw * 1.25, bot, c, 1.5);
         self.fill_circle(cx, bot + s * 0.14, s * 0.08, c);
     }
+
+    pub fn icon_lock(&self, cx: f32, cy: f32, s: f32, c: Color) {
+        let bw = s * 0.62;
+        let bh = s * 0.44;
+        self.stroke_rounded(Rect::new(cx - bw / 2.0, cy - bh * 0.15, bw, bh), 2.0, c, 1.3);
+        let sw = bw * 0.56;
+        self.stroke_rounded(Rect::new(cx - sw / 2.0, cy - bh * 0.72, sw, bh * 0.65), sw / 2.0, c, 1.3);
+    }
+
+    pub fn icon_moon(&self, cx: f32, cy: f32, s: f32, c: Color) {
+        let r = s * 0.34;
+        self.stroke_circle(cx, cy, r, c, 1.3);
+        self.fill_circle(cx + r * 0.48, cy - r * 0.34, r * 0.78, Color::rgba(8, 9, 12, 0.94));
+    }
+
+    pub fn icon_restart(&self, cx: f32, cy: f32, s: f32, c: Color) {
+        let r = s * 0.32;
+        self.arc_ring(cx, cy, r, 78.0, 1.35, Color::rgba(255, 255, 255, 0.0), c);
+        self.line(cx + r * 0.35, cy - r * 0.92, cx + r * 0.88, cy - r * 0.42, c, 1.35);
+        self.line(cx + r * 0.35, cy - r * 0.92, cx - r * 0.10, cy - r * 0.48, c, 1.35);
+    }
+
+    pub fn icon_power(&self, cx: f32, cy: f32, s: f32, c: Color) {
+        let r = s * 0.32;
+        self.arc_ring(cx, cy + 1.0, r, 76.0, 1.35, Color::rgba(255, 255, 255, 0.0), c);
+        self.line(cx, cy - r * 1.05, cx, cy - r * 0.12, c, 1.45);
+    }
+
+    pub fn icon_mic(&self, cx: f32, cy: f32, s: f32, c: Color) {
+        let hw = s * 0.19;
+        self.stroke_rounded(Rect::new(cx - hw, cy - s * 0.38, hw * 2.0, s * 0.48), hw, c, 1.3);
+        self.line(cx, cy + s * 0.24, cx, cy + s * 0.40, c, 1.3);
+        self.line(cx - hw * 1.3, cy + s * 0.40, cx + hw * 1.3, cy + s * 0.40, c, 1.3);
+    }
 }
 
 #[derive(Clone, Copy)]

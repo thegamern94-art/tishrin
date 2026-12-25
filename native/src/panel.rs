@@ -251,7 +251,10 @@ impl PanelView {
         self.h = ph;
         let bar_pos = state.data.lock().unwrap().config.bar_position.clone();
         self.x = (self.anchor_cx - pw / 2).clamp(12, (sw - pw - 12).max(12));
-        self.y = if bar_pos == "bottom" {
+        self.y = if self.kind == PanelKind::Search {
+            // 1:1 Oriel Dynamic Island: Search sits flush in the top-center slot instead of floating below!
+            if bar_pos == "bottom" { sh - ph - 7 } else { 7 }
+        } else if bar_pos == "bottom" {
             sh - BAR_HEIGHT - ph - 8
         } else {
             BAR_HEIGHT + 8
@@ -1213,52 +1216,55 @@ impl PanelView {
             (d.installed_apps.clone(), d.pinned_apps.clone(), d.config.clone())
         };
 
-        // Deep rich smoked OLED glass wash so Start Search never looks pale/washed out
-        p.fill_rounded(Rect::new(0.0, 0.0, w, h), 20.0, Color::rgba(6, 7, 10, 0.68));
-        p.stroke_rounded(Rect::new(0.5, 0.5, w - 1.0, h - 1.0), 20.0, Color::rgba(255, 255, 255, 0.14), 1.0);
+        // Oriel 00:19.333: deep obsidian glass flush with rf-glass rounded corners (zero inner corner seam)
+        p.fill_rounded(Rect::new(0.0, 0.0, w, h), 18.0, Color::rgba(4, 5, 8, 0.86));
 
-        // Top search bar (Oriel 00:19.333: crisp borderless bar + esc keycap)
+        // Top search bar: crisp magnifier, blinking caret, subtle mic (Win+H), and esc keycap
         p.icon_search(28.0, 29.0, 16.0, if self.search_query.is_empty() { Color::INK2 } else { accent });
+        let mic_r = Rect::new(w - 80.0, 17.0, 24.0, 24.0);
+        if self.hover_id.as_deref() == Some("sr:mic") {
+            p.fill_circle(mic_r.x + 12.0, mic_r.y + 12.0, 12.0, Color::rgba(255, 255, 255, 0.12));
+        }
+        p.icon_mic(mic_r.x + 12.0, mic_r.y + 12.0, 14.0, Color::INK2);
+        self.hits.push(HitRegion { rect: mic_r, id: "sr:mic".into(), tooltip: Some("Voice typing (Win+H)".into()) });
+
         let esc_r = Rect::new(w - 50.0, 18.0, 34.0, 22.0);
-        p.fill_rounded(esc_r, 6.0, if self.hover_id.as_deref() == Some("sr:close") { Color::CARD_HOVER } else { Color::rgba(255, 255, 255, 0.08) });
-        p.stroke_rounded(esc_r, 6.0, Color::rgba(255, 255, 255, 0.12), 1.0);
+        p.fill_rounded(esc_r, 6.0, if self.hover_id.as_deref() == Some("sr:close") { Color::CARD_HOVER } else { Color::rgba(255, 255, 255, 0.09) });
         p.draw_text("esc", esc_r, 10.0, 500, Color::INK2, Align::Center, false);
         self.hits.push(HitRegion { rect: esc_r, id: "sr:close".into(), tooltip: Some("Close".into()) });
 
         let disp = if self.search_query.is_empty() {
-            "Search apps, files, sums, and commands"
+            "Search apps, files, and settings"
         } else {
             &self.search_query
         };
         let q_col = if self.search_query.is_empty() { Color::INK3 } else { Color::WHITE };
-        p.draw_text(disp, Rect::new(48.0, 8.0, w - 110.0, 42.0), 15.0, 500, q_col, Align::Left, false);
+        p.draw_text(disp, Rect::new(48.0, 8.0, w - 138.0, 42.0), 15.0, 500, q_col, Align::Left, false);
 
-        // Subtle live caret right after typed query
         if !self.search_query.is_empty() {
             let tw = p.gfx.measure_text(&self.search_query, 15.0, 500);
             let blink = (chrono::Utc::now().timestamp_millis() / 520) % 2 == 0;
             if blink {
-                p.fill_rounded(Rect::new((48.0 + tw + 2.0).min(w - 60.0), 19.0, 1.8, 20.0), 1.0, accent);
+                p.fill_rounded(Rect::new((48.0 + tw + 2.0).min(w - 92.0), 19.0, 1.8, 20.0), 1.0, accent);
             }
         }
 
-        p.line(16.0, 56.0, w - 16.0, 56.0, Color::rgba(255, 255, 255, 0.08), 1.0);
-
         if self.search_query.trim().is_empty() {
-            // Empty state: Oriel 00:19.333 — Pinned real-icon apps grid + User/Power footer
-            p.draw_text("Pinned", Rect::new(20.0, 66.0, 120.0, 16.0), 10.5, 500, Color::INK3, Align::Left, false);
-            p.draw_text("Type math or apps…", Rect::new(w - 160.0, 66.0, 140.0, 16.0), 10.5, 400, Color::INK3, Align::Right, false);
+            // Empty state (1:1 Oriel 00:19.333): evenly balanced real-icon Pinned row + crisp icon power bar
+            p.draw_text("Pinned", Rect::new(22.0, 62.0, 120.0, 16.0), 10.5, 500, Color::INK3, Align::Left, false);
+            p.draw_text("All apps", Rect::new(w - 110.0, 62.0, 88.0, 16.0), 10.5, 500, Color::INK3, Align::Right, false);
 
             let shown_pins: Vec<_> = pins.iter().take(5).collect();
-            let slot_w = (w - 36.0) / 5.0;
+            let count = shown_pins.len().max(1) as f32;
+            let slot_w = (w - 40.0) / count;
             for (i, app) in shown_pins.iter().enumerate() {
-                let tx = 18.0 + i as f32 * slot_w;
-                let tr = Rect::new(tx + 4.0, 86.0, slot_w - 8.0, 74.0);
+                let tx = 20.0 + i as f32 * slot_w;
+                let tw = slot_w.min(96.0);
+                let tr = Rect::new(tx + (slot_w - tw) / 2.0, 82.0, tw, 76.0);
                 let hit_id = format!("sr:app:{}", app.path);
                 let hov = self.hover_id.as_deref() == Some(hit_id.as_str());
                 if hov {
-                    p.fill_rounded(tr, 12.0, Color::rgba(255, 255, 255, 0.09));
-                    p.stroke_rounded(tr, 12.0, Color::rgba(255, 255, 255, 0.14), 1.0);
+                    p.fill_rounded(tr, 12.0, Color::rgba(255, 255, 255, 0.08));
                 }
                 let icon_box = Rect::new(tr.x + (tr.w - 40.0) / 2.0, tr.y + 8.0, 40.0, 40.0);
                 let mut drew_icon = false;
@@ -1273,68 +1279,62 @@ impl PanelView {
                     let ch = app.name.chars().next().unwrap_or('A').to_uppercase().to_string();
                     p.draw_text(&ch, icon_box, 16.0, 700, Color::WHITE, Align::Center, false);
                 }
-                p.draw_text(&app.name, Rect::new(tr.x + 2.0, tr.y + 52.0, tr.w - 4.0, 16.0), 10.5, 500, Color::INK2, Align::Center, false);
+                p.draw_text(&app.name, Rect::new(tr.x + 2.0, tr.y + 54.0, tr.w - 4.0, 16.0), 10.5, 500, Color::INK2, Align::Center, false);
                 self.hits.push(HitRegion { rect: tr, id: hit_id, tooltip: Some(app.name.clone()) });
             }
 
-            // Bottom user & power bar
-            p.line(16.0, h - 46.0, w - 16.0, h - 46.0, Color::rgba(255, 255, 255, 0.08), 1.0);
-            p.fill_circle(30.0, h - 23.0, 11.0, accent.with_alpha(0.26));
-            if cfg.mascot_enabled {
-                if let Some(bmp) = self.surface.get_or_load_bytes("m:idle_light", MASCOT_IDLE_LIGHT) {
-                    p.draw_bitmap(&bmp, Rect::new(20.0, h - 29.0, 20.0, 12.0));
-                }
-            }
-            p.draw_text(&cfg.user_name, Rect::new(48.0, h - 33.0, 160.0, 20.0), 12.0, 500, Color::WHITE, Align::Left, false);
+            // Bottom user & clean vector power icon bar (zero clunky text boxes!)
+            p.line(18.0, h - 46.0, w - 18.0, h - 46.0, Color::rgba(255, 255, 255, 0.08), 1.0);
+            p.fill_circle(31.0, h - 23.0, 11.5, accent.with_alpha(0.22));
+            let mark = crate::mascot::MascotAnim::new();
+            mark.draw(p, Rect::new(21.0, h - 30.0, 20.0, 14.0), accent, false, false);
+            p.draw_text(&cfg.user_name, Rect::new(50.0, h - 33.0, 160.0, 20.0), 12.0, 500, Color::WHITE, Align::Left, false);
 
-            let power_btns = [("pw:lock", "Lock"), ("pw:sleep", "Sleep"), ("pw:restart", "Restart"), ("pw:shutdown", "Power")];
-            let mut px = w - 18.0 - (4.0 * 58.0 + 18.0);
-            for (pid, plbl) in power_btns {
-                let pr = Rect::new(px, h - 34.0, 56.0, 22.0);
+            let power_btns = [("pw:lock", "Lock"), ("pw:sleep", "Sleep"), ("pw:restart", "Restart"), ("pw:shutdown", "Shut down")];
+            let mut px = w - 20.0 - 4.0 * 30.0;
+            for (pid, tip) in power_btns {
+                let pr = Rect::new(px, h - 37.0, 28.0, 28.0);
                 let hov = self.hover_id.as_deref() == Some(pid);
-                p.fill_rounded(pr, 8.0, if hov { Color::rgba(255, 255, 255, 0.14) } else { Color::rgba(255, 255, 255, 0.05) });
-                let tc = if pid == "pw:shutdown" && hov { Color::ROSE } else { Color::INK2 };
-                p.draw_text(plbl, pr, 10.0, 500, tc, Align::Center, false);
-                self.hits.push(HitRegion { rect: pr, id: pid.into(), tooltip: None });
-                px += 60.0;
+                if hov {
+                    p.fill_circle(pr.x + 14.0, pr.y + 14.0, 13.0, Color::rgba(255, 255, 255, 0.12));
+                }
+                let ic = if pid == "pw:shutdown" && hov { Color::ROSE } else { Color::INK2 };
+                match pid {
+                    "pw:lock" => p.icon_lock(pr.x + 14.0, pr.y + 14.0, 14.0, ic),
+                    "pw:sleep" => p.icon_moon(pr.x + 14.0, pr.y + 14.0, 14.0, ic),
+                    "pw:restart" => p.icon_restart(pr.x + 14.0, pr.y + 14.0, 14.0, ic),
+                    _ => p.icon_power(pr.x + 14.0, pr.y + 14.0, 14.0, ic),
+                }
+                self.hits.push(HitRegion { rect: pr, id: pid.into(), tooltip: Some(tip.into()) });
+                px += 30.0;
             }
             return;
         }
 
-        // Active typing results (Oriel 00:20.667: vivid math hero card + REAL app icons!)
+        // Active typing results (1:1 Oriel 00:20.667: vivid amber math + borderless clean rows + REAL icons!)
         let results = search::engine::run_search(&self.search_query, &apps);
-        let mut ry = 66.0;
+        let mut ry = 62.0;
         for (i, res) in results.iter().take(7).enumerate() {
             let is_math = res.kind == "math";
-            let rh = if is_math { 56.0 } else { 42.0 };
+            let rh = if is_math { 58.0 } else { 44.0 };
             let r = Rect::new(14.0, ry, w - 28.0, rh);
             let sel = i == self.search_selected;
             let hit_id = format!("sr:{}:{}", res.kind, res.payload);
             let hov = self.hover_id.as_deref() == Some(hit_id.as_str());
 
-            let bg = if is_math {
-                if sel || hov { Color::rgba(245, 158, 11, 0.18) } else { Color::rgba(245, 158, 11, 0.10) }
-            } else if sel || hov {
-                Color::rgba(255, 255, 255, 0.10)
-            } else {
-                Color::rgba(255, 255, 255, 0.03)
-            };
-            p.fill_rounded(r, 12.0, bg);
-            if sel {
-                p.stroke_rounded(r, 12.0, if is_math { Color::AMBER.with_alpha(0.65) } else { accent.with_alpha(0.55) }, 1.0);
+            if sel || hov {
+                p.fill_rounded(r, 12.0, Color::rgba(255, 255, 255, if is_math { 0.06 } else { 0.08 }));
             }
 
             if is_math {
-                let ir = Rect::new(r.x + 11.0, r.y + 10.0, 36.0, 36.0);
-                p.fill_rounded(ir, 10.0, Color::rgba(245, 158, 11, 0.24));
-                p.draw_text("=", ir, 20.0, 700, Color::AMBER, Align::Center, false);
-                p.draw_text(&res.title, Rect::new(r.x + 58.0, r.y + 7.0, r.w - 150.0, 26.0), 19.0, 700, Color::rgb(253, 224, 71), Align::Left, false);
-                p.draw_text(&res.subtitle, Rect::new(r.x + 58.0, r.y + 33.0, r.w - 150.0, 16.0), 10.5, 400, Color::INK2, Align::Left, false);
-                let cb = Rect::new(r.x + r.w - 76.0, r.y + 15.0, 64.0, 26.0);
-                p.fill_rounded(cb, 8.0, Color::rgba(245, 158, 11, 0.22));
-                p.draw_text("Copy ↵", cb, 10.5, 600, Color::WHITE, Align::Center, false);
+                let ir = Rect::new(r.x + 10.0, r.y + 10.0, 38.0, 38.0);
+                p.fill_rounded(ir, 10.0, Color::rgba(146, 64, 14, 0.34));
+                p.draw_text("=", ir, 21.0, 700, Color::rgb(251, 191, 36), Align::Center, false);
+                p.draw_text(&res.title, Rect::new(r.x + 58.0, r.y + 7.0, r.w - 140.0, 26.0), 20.0, 700, Color::rgb(251, 146, 60), Align::Left, false);
+                p.draw_text(&res.subtitle, Rect::new(r.x + 58.0, r.y + 34.0, r.w - 140.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+                p.draw_text("Copy ↵", Rect::new(r.x + r.w - 76.0, r.y + 16.0, 62.0, 24.0), 11.0, 500, Color::INK2, Align::Right, false);
             } else {
-                let ir = Rect::new(r.x + 10.0, r.y + 6.0, 30.0, 30.0);
+                let ir = Rect::new(r.x + 10.0, r.y + 7.0, 30.0, 30.0);
                 let mut drew = false;
                 if res.kind == "app" {
                     if let Some(url) = crate::bar::get_cached_icon(state, &res.payload) {
@@ -1348,25 +1348,25 @@ impl PanelView {
                     let (badge_bg, glyph, fg) = match res.kind.as_str() {
                         "command" => (accent.with_alpha(0.24), "›", accent),
                         "setting" => (Color::rgba(99, 102, 241, 0.24), "⚙", Color::rgb(165, 180, 252)),
-                        "web" => (Color::rgba(52, 211, 153, 0.22), "⌕", Color::EMERALD),
+                        "web" => (Color::rgba(255, 255, 255, 0.08), "⌕", Color::WHITE),
                         _ => (Color::rgba(255, 255, 255, 0.10), "A", Color::WHITE),
                     };
                     p.fill_rounded(ir, 8.0, badge_bg);
-                    p.draw_text(glyph, ir, 14.0, 700, fg, Align::Center, false);
+                    p.draw_text(glyph, ir, 15.0, 600, fg, Align::Center, false);
                 }
-                p.draw_text(&res.title, Rect::new(r.x + 50.0, r.y + 4.0, r.w - 150.0, 20.0), 13.0, 500, Color::WHITE, Align::Left, false);
-                p.draw_text(&res.subtitle, Rect::new(r.x + 50.0, r.y + 22.0, r.w - 150.0, 15.0), 10.0, 400, Color::INK3, Align::Left, false);
+                p.draw_text(&res.title, Rect::new(r.x + 50.0, r.y + 5.0, r.w - 140.0, 20.0), 13.0, 600, Color::WHITE, Align::Left, false);
+                p.draw_text(&res.subtitle, Rect::new(r.x + 50.0, r.y + 23.0, r.w - 140.0, 15.0), 10.5, 400, Color::INK3, Align::Left, false);
                 if sel {
-                    p.draw_text("↵", Rect::new(r.x + r.w - 30.0, r.y, 18.0, r.h), 13.0, 600, accent, Align::Center, false);
+                    p.draw_text("↵", Rect::new(r.x + r.w - 30.0, r.y, 18.0, r.h), 13.0, 600, Color::INK2, Align::Center, false);
                 }
             }
 
             self.hits.push(HitRegion { rect: r, id: hit_id, tooltip: None });
-            ry += rh + 6.0;
+            ry += rh + 4.0;
         }
 
-        // Keyboard hints footer
-        p.draw_text("↑↓ move   ·   ↵ choose   ·   esc close", Rect::new(18.0, h - 26.0, w - 36.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+        // Subtle keyboard hints line
+        p.draw_text("↑↓ move   ↵ choose", Rect::new(22.0, h - 24.0, w - 44.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
     }
 
     fn draw_wallpaper(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32, accent: Color) {
@@ -2598,6 +2598,16 @@ impl PanelView {
                 state.save_config();
             }
             "sr:close" => return true,
+            "sr:mic" => {
+                // Trigger native Windows 11 voice typing (Win+H)
+                unsafe {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{keybd_event, KEYEVENTF_KEYUP, VK_LWIN};
+                    keybd_event(VK_LWIN.0 as u8, 0, Default::default(), 0);
+                    keybd_event(b'H', 0, Default::default(), 0);
+                    keybd_event(b'H', 0, KEYEVENTF_KEYUP, 0);
+                    keybd_event(VK_LWIN.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+                }
+            }
             s if s.starts_with("pw:") => {
                 let _ = win32::tray::power_action(&s[3..]);
                 return true;

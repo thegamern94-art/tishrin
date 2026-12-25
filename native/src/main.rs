@@ -602,12 +602,15 @@ fn open_panel_kind(kind: PanelKind, anchor_cx: i32) {
         if let Some(h) = guard.as_mut() {
             if h.panel.kind == kind {
                 h.panel.kind = PanelKind::None;
+                h.bar.search_open = false;
+                h.bar.pulse_flare();
                 let _ = h.panel.surface.resize(1, 1);
                 h.panel.surface.clear_bitmap_cache();
                 show_hwnd = Some(h.panel_hwnd);
                 hide_now = true;
                 return;
             }
+            h.bar.search_open = kind == PanelKind::Search;
             h.panel.open(kind, anchor_cx, &h.state);
             h.panel
                 .render(h.panel_hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
@@ -638,6 +641,8 @@ fn close_panel() {
                 return;
             }
             h.panel.kind = PanelKind::None;
+            h.bar.search_open = false;
+            h.bar.pulse_flare();
             let _ = h.panel.surface.resize(1, 1);
             h.panel.surface.clear_bitmap_cache();
             hide_hwnd = Some(h.panel_hwnd);

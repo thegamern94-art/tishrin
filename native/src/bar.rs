@@ -29,6 +29,7 @@ pub struct BarView {
     pub dock_scales: Vec<f32>,
     pub dock_w: f32,
     pub live_glass: bool,
+    pub search_open: bool,
     pub mascot: crate::mascot::MascotAnim,
 }
 
@@ -64,6 +65,7 @@ impl BarView {
             dock_scales: Vec::new(),
             dock_w: 200.0,
             live_glass: false,
+            search_open: false,
             mascot: crate::mascot::MascotAnim::new(),
         })
     }
@@ -958,7 +960,9 @@ impl BarView {
 
             // ==================== CENTER DYNAMIC PILL ====================
             let center_x = w as f32 / 2.0;
-            if let Some((ref note, _)) = toast {
+            if self.search_open {
+                // Start Search sits directly in the top-center slot (1:1 Oriel Dynamic Island morph!)
+            } else if let Some((ref note, _)) = toast {
                 let core = if note.title.is_empty() {
                     note.body.clone()
                 } else if note.body.is_empty() {
