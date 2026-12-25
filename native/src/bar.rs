@@ -29,7 +29,7 @@ pub struct BarView {
     pub dock_scales: Vec<f32>,
     pub dock_w: f32,
     pub live_glass: bool,
-    pub search_open: bool,
+    pub center_panel_open: bool,
     pub mascot: crate::mascot::MascotAnim,
 }
 
@@ -65,7 +65,7 @@ impl BarView {
             dock_scales: Vec::new(),
             dock_w: 200.0,
             live_glass: false,
-            search_open: false,
+            center_panel_open: false,
             mascot: crate::mascot::MascotAnim::new(),
         })
     }
@@ -960,9 +960,9 @@ impl BarView {
 
             // ==================== CENTER DYNAMIC PILL ====================
             let center_x = w as f32 / 2.0;
-            if self.search_open {
-                // Start Search sits directly in the top-center slot (1:1 Oriel Dynamic Island morph!)
-            } else if let Some((ref note, _)) = toast {
+            if self.center_panel_open {
+                // Search / Home / Alerts / Calendar sit flush in the top-center Dynamic Island slot!
+            } else if let Some((ref note, exp_ms)) = toast {
                 let core = if note.title.is_empty() {
                     note.body.clone()
                 } else if note.body.is_empty() {
@@ -977,20 +977,56 @@ impl BarView {
                 } else {
                     core
                 };
+                let music_on = media.as_ref().map(|x| x.active && x.playing).unwrap_or(false);
+                let eq_w = if music_on { 20.0 } else { 0.0 };
                 self.trigger_pill_mode(2);
                 let _ = self.update_pill_text(&txt);
                 let full_tw = p.gfx.measure_text(&txt, 11.5, 500);
-                let max_view = 320.0;
+                let max_view = 300.0;
                 let view_w = full_tw.min(max_view);
-                let target_w = (view_w + 68.0).max(180.0);
+                let target_w = (view_w + 80.0 + eq_w).max(196.0);
                 let cw = self.spring_pill_w(target_w);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, accent, accent2, false);
                 self.draw_pill_flare(&p, cr, accent, accent2);
-                p.fill_circle(cr.x + 15.0, pill_y + pill_h / 2.0, 4.0, accent);
-                let clip_r = Rect::new(cr.x + 26.0, pill_y, (cw - 60.0).max(1.0), pill_h);
+
+                // App avatar initial badge (Oriel 00:15.333 style!)
+                let badge_col = {
+                    let h: u32 = note.app_name.bytes().fold(0, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+                    let palette = [
+                        Color::rgb(99, 102, 241),  // indigo (Discord)
+                        Color::rgb(56, 189, 248),  // sky
+                        Color::rgb(52, 211, 153),  // emerald
+                        Color::rgb(249, 115, 22),  // orange
+                        Color::rgb(168, 85, 247),  // violet
+                    ];
+                    palette[(h as usize) % palette.len()]
+                };
+                let av_r = Rect::new(cr.x + 7.0, pill_y + 7.0, 22.0, 22.0);
+                p.fill_circle(av_r.x + 11.0, av_r.y + 11.0, 11.0, badge_col.with_alpha(0.32));
+                p.stroke_circle(av_r.x + 11.0, av_r.y + 11.0, 11.0, badge_col.with_alpha(0.65), 1.0);
+                let init = note.app_name.chars().next().or_else(|| note.title.chars().next()).unwrap_or('•').to_uppercase().to_string();
+                p.draw_text(&init, av_r, 10.5, 700, Color::WHITE, Align::Center, false);
+
+                // Text slot roll
+                let clip_r = Rect::new(cr.x + 35.0, pill_y, (cw - 70.0 - eq_w).max(1.0), pill_h);
                 let scroll = self.marquee_offset(full_tw, clip_r.w);
                 self.draw_slot_text(&mut p, clip_r, &txt, scroll, pill_y, pill_h, 11.5, 500, Color::WHITE);
+
+                // Simultaneous music equalizer hint (Oriel 00:15.333!)
+                if music_on {
+                    p.icon_eq(cr.x + cr.w - 42.0, pill_y + pill_h / 2.0, self.anim_t * 1.9, accent2);
+                }
+
+                // Subtle bottom expiry drain bar inside pill
+                let now_ms = chrono::Utc::now().timestamp_millis() as u64;
+                let dur_ms = cfg.toast_duration_secs.clamp(2, 30) * 1000;
+                let rem_frac = (exp_ms.saturating_sub(now_ms) as f32 / dur_ms as f32).clamp(0.0, 1.0);
+                if rem_frac > 0.02 {
+                    let bar_w = (cr.w - 40.0).max(8.0);
+                    p.fill_rounded(Rect::new(cr.x + 20.0, cr.y + cr.h - 2.5, bar_w * rem_frac, 1.5), 1.0, accent2.with_alpha(0.62));
+                }
+
                 let toast_id = if note.id.starts_with("upd:") {
                     "p:about"
                 } else {

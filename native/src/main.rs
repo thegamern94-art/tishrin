@@ -602,7 +602,7 @@ fn open_panel_kind(kind: PanelKind, anchor_cx: i32) {
         if let Some(h) = guard.as_mut() {
             if h.panel.kind == kind {
                 h.panel.kind = PanelKind::None;
-                h.bar.search_open = false;
+                h.bar.center_panel_open = false;
                 h.bar.pulse_flare();
                 let _ = h.panel.surface.resize(1, 1);
                 h.panel.surface.clear_bitmap_cache();
@@ -610,7 +610,11 @@ fn open_panel_kind(kind: PanelKind, anchor_cx: i32) {
                 hide_now = true;
                 return;
             }
-            h.bar.search_open = kind == PanelKind::Search;
+            h.bar.center_panel_open = matches!(
+                kind,
+                PanelKind::Search | PanelKind::Home | PanelKind::Alerts | PanelKind::Calendar
+            );
+            h.bar.pulse_flare();
             h.panel.open(kind, anchor_cx, &h.state);
             h.panel
                 .render(h.panel_hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
@@ -641,7 +645,7 @@ fn close_panel() {
                 return;
             }
             h.panel.kind = PanelKind::None;
-            h.bar.search_open = false;
+            h.bar.center_panel_open = false;
             h.bar.pulse_flare();
             let _ = h.panel.surface.resize(1, 1);
             h.panel.surface.clear_bitmap_cache();

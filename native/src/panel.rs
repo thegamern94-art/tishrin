@@ -251,8 +251,12 @@ impl PanelView {
         self.h = ph;
         let bar_pos = state.data.lock().unwrap().config.bar_position.clone();
         self.x = (self.anchor_cx - pw / 2).clamp(12, (sw - pw - 12).max(12));
-        self.y = if self.kind == PanelKind::Search {
-            // 1:1 Oriel Dynamic Island: Search sits flush in the top-center slot instead of floating below!
+        let is_island = matches!(
+            self.kind,
+            PanelKind::Search | PanelKind::Home | PanelKind::Alerts | PanelKind::Calendar
+        );
+        self.y = if is_island {
+            // 1:1 Oriel Dynamic Island: all notch panels sit flush in the top-center slot!
             if bar_pos == "bottom" { sh - ph - 7 } else { 7 }
         } else if bar_pos == "bottom" {
             sh - BAR_HEIGHT - ph - 8
