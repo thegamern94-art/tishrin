@@ -355,7 +355,10 @@ impl BarView {
                             self.hits.push(HitRegion { rect: r, id: "w:temp".into(), tooltip: Some("Temperature".into()) });
                             44.0
                         } else {
-                            let mut total = 14.0;
+                            let dot_col = cpu_t.or(gpu_t).map(|c| {
+                                if c >= 80.0 { Color::ROSE } else if c >= 65.0 { Color::rgb(251, 191, 36) } else { Color::rgb(249, 115, 22) }
+                            }).unwrap_or(Color::rgb(249, 115, 22));
+                            let mut total = 14.0 + 11.0; // left padding + status dot
                             let mut segs: Vec<(&str, f32, String, f32, Color)> = Vec::new();
                             for (i, (lbl, val, col)) in parts.into_iter().enumerate() {
                                 if i > 0 {
@@ -369,7 +372,8 @@ impl BarView {
                             total += 14.0;
                             let r = Rect::new(lx, pill_y, total, pill_h);
                             p.glass_pill(r, base, accent, accent2, hovered);
-                            let mut cx = r.x + 14.0;
+                            p.fill_circle(r.x + 14.0, pill_y + pill_h / 2.0, 3.0, dot_col);
+                            let mut cx = r.x + 24.0;
                             for (i, (lbl, lw, val, vw, col)) in segs.into_iter().enumerate() {
                                 if i > 0 {
                                     p.fill_circle(cx + 6.0, pill_y + pill_h / 2.0, 1.5, Color::INK3);

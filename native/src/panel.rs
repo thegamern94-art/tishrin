@@ -74,9 +74,9 @@ impl PanelView {
                     .map(|t| t.temps.len() as i32)
                     .unwrap_or(2)
                     .max(1);
-                (372, (190 + n * 42).clamp(260, 420))
+                (372, (164 + n * 44).clamp(248, 420))
             }
-            PanelKind::Disk => (376, 200),
+            PanelKind::Disk => (376, 232),
             PanelKind::QuickControls => {
                 let c = &d.config;
                 let has_bat = d.controls.as_ref().and_then(|x| x.battery_percent).is_some();
@@ -509,18 +509,27 @@ impl PanelView {
         );
     }
 
+    fn draw_live_badge(p: &mut Painter, w: f32, dot: Color) {
+        let br = Rect::new(w - 64.0, 14.0, 46.0, 18.0);
+        p.fill_rounded(br, 9.0, Color::rgba(255, 255, 255, 0.07));
+        p.fill_circle(br.x + 10.0, br.y + 9.0, 2.8, dot);
+        p.draw_text("Live", Rect::new(br.x + 15.0, br.y, br.w - 19.0, br.h), 9.5, 500, Color::INK2, Align::Center, false);
+    }
+
     fn draw_cpu(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32) {
         let Some(tel) = state.data.lock().unwrap().telemetry.clone() else {
             p.draw_text("Reading processor…", Rect::new(20.0, 20.0, w - 40.0, 30.0), 12.5, 400, Color::INK2, Align::Left, false);
             return;
         };
+        let indigo = Color::INDIGO;
         let pct = tel.cpu_percent.round() as u32;
         p.draw_text("Processor", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
-        p.arc_ring(52.0, 74.0, 28.0, pct as f32, 6.0, Color::rgba(255, 255, 255, 0.10), Color::INDIGO);
-        p.draw_text(&format!("{pct}%"), Rect::new(24.0, 58.0, 56.0, 32.0), 15.0, 700, Color::WHITE, Align::Center, false);
+        Self::draw_live_badge(p, w, indigo);
+        p.arc_ring(50.0, 72.0, 27.0, pct as f32, 5.5, Color::rgba(255, 255, 255, 0.10), indigo);
+        p.draw_text(&format!("{pct}%"), Rect::new(23.0, 56.0, 54.0, 32.0), 14.5, 700, Color::WHITE, Align::Center, false);
 
         // 16 vertical per-core bars
-        let bx = 98.0;
+        let bx = 94.0;
         let bw = w - bx - 18.0;
         let cores = &tel.cpu_per_core[..tel.cpu_per_core.len().min(16)];
         let bar_gap = 3.0;
@@ -528,20 +537,21 @@ impl PanelView {
         let each = (bw - bar_gap * (count as f32 - 1.0)) / count as f32;
         for (i, &c) in cores.iter().enumerate() {
             let x = bx + i as f32 * (each + bar_gap);
-            p.fill_rounded(Rect::new(x, 46.0, each, 40.0), 2.5, Color::rgba(255, 255, 255, 0.08));
-            let fh = (40.0 * (c.clamp(8.0, 100.0) / 100.0)).max(3.0);
-            p.fill_rounded(Rect::new(x, 86.0 - fh, each, fh), 2.0, Color::INDIGO);
+            p.fill_rounded(Rect::new(x, 45.0, each, 38.0), 2.5, Color::rgba(255, 255, 255, 0.08));
+            let fh = (38.0 * (c.clamp(8.0, 100.0) / 100.0)).max(3.0);
+            p.fill_rounded(Rect::new(x, 83.0 - fh, each, fh), 2.0, indigo);
         }
         let ghz = if tel.cpu_mhz > 0 { format!("{:.2} GHz", tel.cpu_mhz as f32 / 1000.0) } else { String::new() };
-        p.draw_text(&format!("{} threads, {ghz}", tel.cpu_threads), Rect::new(bx, 90.0, bw, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+        p.draw_text(&format!("{} threads · {ghz}", tel.cpu_threads), Rect::new(bx, 88.0, bw, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
 
-        p.draw_text(&tel.cpu_name, Rect::new(18.0, 120.0, w - 36.0, 22.0), 13.5, 600, Color::WHITE, Align::Left, false);
+        p.line(18.0, 112.0, w - 18.0, 112.0, Color::rgba(255, 255, 255, 0.08), 1.0);
+        p.draw_text(&tel.cpu_name, Rect::new(18.0, 121.0, w - 36.0, 22.0), 13.5, 600, Color::WHITE, Align::Left, false);
         p.draw_text(&format!("{} cores, {} threads · {ghz}", tel.cpu_cores, tel.cpu_threads), Rect::new(18.0, 141.0, w - 36.0, 16.0), 11.0, 400, Color::INK3, Align::Left, false);
 
         // Area chart
         let cr = Rect::new(18.0, 166.0, w - 36.0, 56.0);
-        p.fill_rounded(cr, 12.0, Color::CARD);
-        p.area_chart(cr, &tel.cpu_history, 100.0, Color::INDIGO, Color::INDIGO.with_alpha(0.22), 1.8);
+        p.fill_rounded(cr, 12.0, Color::rgba(255, 255, 255, 0.04));
+        p.area_chart(cr, &tel.cpu_history, 100.0, indigo, indigo.with_alpha(0.24), 1.8);
 
         let up = tel.uptime_secs;
         let up_s = if up >= 86400 {
@@ -561,50 +571,67 @@ impl PanelView {
         {
             let col = (idx % 2) as f32;
             let row = (idx / 2) as f32;
-            let r = Rect::new(18.0 + col * (cw + 10.0), 234.0 + row * 58.0, cw, 48.0);
-            p.fill_rounded(r, 12.0, Color::CARD);
-            p.draw_text(val, Rect::new(r.x + 12.0, r.y + 6.0, r.w - 24.0, 20.0), 15.0, 600, Color::WHITE, Align::Left, false);
-            p.draw_text(lbl, Rect::new(r.x + 12.0, r.y + 26.0, r.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+            let r = Rect::new(18.0 + col * (cw + 10.0), 234.0 + row * 56.0, cw, 47.0);
+            p.fill_rounded(r, 11.0, Color::rgba(255, 255, 255, 0.055));
+            p.stroke_rounded(r, 11.0, Color::rgba(255, 255, 255, 0.06), 1.0);
+            p.draw_text(val, Rect::new(r.x + 12.0, r.y + 6.0, r.w - 24.0, 20.0), 14.5, 600, Color::WHITE, Align::Left, false);
+            p.draw_text(lbl, Rect::new(r.x + 12.0, r.y + 25.0, r.w - 24.0, 15.0), 10.0, 400, Color::INK3, Align::Left, false);
         }
 
-        p.draw_text("Using the most", Rect::new(18.0, 354.0, w - 36.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+        p.line(18.0, 348.0, w - 18.0, 348.0, Color::rgba(255, 255, 255, 0.08), 1.0);
+        p.draw_text("Using the most", Rect::new(18.0, 356.0, w - 36.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+        let dots = [Color::CYAN, indigo, Color::EMERALD, Color::AMBER, Color::ROSE];
         for (i, app) in tel.top_cpu_apps.iter().take(5).enumerate() {
-            let y = 376.0 + i as f32 * 26.0;
+            let y = 378.0 + i as f32 * 26.0;
             let norm = (app.cpu_percent / tel.cpu_threads.max(1) as f32).clamp(0.0, 100.0);
-            p.draw_text(&app.name, Rect::new(18.0, y, w - 160.0, 20.0), 11.5, 500, Color::WHITE, Align::Left, false);
-            p.draw_text(&format!("{norm:.1}%"), Rect::new(w - 135.0, y, 48.0, 20.0), 11.0, 500, Color::INK2, Align::Right, false);
-            p.fill_rounded(Rect::new(w - 78.0, y + 7.0, 60.0, 6.0), 3.0, Color::rgba(255, 255, 255, 0.10));
-            p.fill_rounded(Rect::new(w - 78.0, y + 7.0, (60.0 * norm / 100.0).max(2.0), 6.0), 3.0, Color::INDIGO);
+            p.fill_rounded(Rect::new(18.0, y + 6.0, 7.0, 7.0), 2.0, dots[i % dots.len()]);
+            p.draw_text(&app.name, Rect::new(31.0, y, w - 172.0, 20.0), 11.5, 500, Color::WHITE, Align::Left, false);
+            p.draw_text(&format!("{norm:.1}%"), Rect::new(w - 135.0, y, 48.0, 20.0), 11.0, 600, Color::INK2, Align::Right, false);
+            p.fill_rounded(Rect::new(w - 78.0, y + 7.0, 60.0, 5.5), 2.8, Color::rgba(255, 255, 255, 0.10));
+            p.fill_rounded(Rect::new(w - 78.0, y + 7.0, (60.0 * norm / 100.0).max(2.0), 5.5), 2.8, indigo);
         }
     }
 
     fn draw_gpu(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32) {
         let Some(tel) = state.data.lock().unwrap().telemetry.clone() else { return; };
+        let cyan = Color::rgb(34, 211, 238);
         let pct = tel.gpu_percent.unwrap_or(0.0).round() as u32;
         let tu = state.data.lock().unwrap().config.temperature_unit.clone();
         p.draw_text("Graphics", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
-        p.arc_ring(52.0, 78.0, 28.0, pct as f32, 6.0, Color::rgba(255, 255, 255, 0.10), Color::CYAN);
-        p.draw_text(&format!("{pct}%"), Rect::new(24.0, 62.0, 56.0, 32.0), 15.0, 700, Color::WHITE, Align::Center, false);
+        Self::draw_live_badge(p, w, cyan);
+        p.arc_ring(50.0, 74.0, 27.0, pct as f32, 5.5, Color::rgba(255, 255, 255, 0.10), cyan);
+        p.draw_text(&format!("{pct}%"), Rect::new(23.0, 58.0, 54.0, 32.0), 14.5, 700, Color::WHITE, Align::Center, false);
 
-        p.area_chart(Rect::new(98.0, 52.0, w - 116.0, 42.0), &tel.gpu_history, 100.0, Color::CYAN, Color::CYAN.with_alpha(0.18), 1.8);
+        let cr = Rect::new(94.0, 48.0, w - 112.0, 44.0);
+        p.fill_rounded(cr, 10.0, Color::rgba(255, 255, 255, 0.04));
+        p.area_chart(cr, &tel.gpu_history, 100.0, cyan, cyan.with_alpha(0.22), 1.8);
         let v_used = tel.gpu_vram_used_mb.unwrap_or(0) as f32 / 1024.0;
         let v_tot = tel.gpu_vram_total_mb.unwrap_or(0) as f32 / 1024.0;
-        p.draw_text(&format!("{v_used:.1} GB of its own memory in use"), Rect::new(98.0, 98.0, w - 116.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+        p.draw_text(&format!("{v_used:.1} / {v_tot:.1} GB VRAM"), Rect::new(94.0, 96.0, w - 112.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
 
-        p.draw_text(tel.gpu_name.as_deref().unwrap_or("Graphics adapter"), Rect::new(18.0, 134.0, w - 36.0, 22.0), 14.0, 600, Color::WHITE, Align::Left, false);
-        p.draw_text(&tel.display_info, Rect::new(18.0, 158.0, w - 36.0, 16.0), 11.0, 400, Color::INK3, Align::Left, false);
+        p.line(18.0, 120.0, w - 18.0, 120.0, Color::rgba(255, 255, 255, 0.08), 1.0);
+        p.draw_text(tel.gpu_name.as_deref().unwrap_or("Graphics adapter"), Rect::new(18.0, 130.0, w - 36.0, 22.0), 14.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text(&tel.display_info, Rect::new(18.0, 152.0, w - 36.0, 16.0), 11.0, 400, Color::INK3, Align::Left, false);
+
+        // VRAM bar
+        let v_pct = if v_tot > 0.0 { (v_used / v_tot * 100.0).clamp(2.0, 100.0) } else { 0.0 };
+        p.fill_rounded(Rect::new(18.0, 180.0, w - 36.0, 6.0), 3.0, Color::rgba(255, 255, 255, 0.10));
+        if v_pct > 0.0 {
+            p.fill_rounded(Rect::new(18.0, 180.0, (w - 36.0) * v_pct / 100.0, 6.0), 3.0, cyan);
+        }
 
         let cw = (w - 52.0) / 3.0;
         let temp_s = tel.gpu_temp_c.map(|c| {
-            if tu == "F" { format!("{}°", (c * 1.8 + 32.0).round() as i32) } else { format!("{}°", c.round() as i32) }
+            if tu == "F" { format!("{}°F", (c * 1.8 + 32.0).round() as i32) } else { format!("{}°C", c.round() as i32) }
         }).unwrap_or_else(|| "—".into());
         for (i, (val, lbl)) in [
             (format!("{pct}%"), "Busy"),
-            (if v_tot > 0.0 { format!("{v_used:.1}/{v_tot:.1}G") } else { "—".into() }, "VRAM"),
+            (if v_tot > 0.0 { format!("{v_used:.1}/{v_tot:.0}G") } else { "—".into() }, "VRAM"),
             (temp_s, "Temp"),
         ].iter().enumerate() {
-            let r = Rect::new(18.0 + i as f32 * (cw + 8.0), 210.0, cw, 62.0);
-            p.fill_rounded(r, 14.0, Color::CARD);
+            let r = Rect::new(18.0 + i as f32 * (cw + 8.0), 206.0, cw, 62.0);
+            p.fill_rounded(r, 12.0, Color::rgba(255, 255, 255, 0.055));
+            p.stroke_rounded(r, 12.0, Color::rgba(255, 255, 255, 0.06), 1.0);
             p.draw_text(val, Rect::new(r.x + 12.0, r.y + 12.0, r.w - 24.0, 22.0), 14.5, 600, Color::WHITE, Align::Left, false);
             p.draw_text(lbl, Rect::new(r.x + 12.0, r.y + 36.0, r.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
         }
@@ -612,106 +639,110 @@ impl PanelView {
 
     fn draw_memory(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32) {
         let Some(tel) = state.data.lock().unwrap().telemetry.clone() else { return; };
+        let yel = Color::rgb(234, 179, 8);
         let pct = tel.memory_percent.round() as u32;
         p.draw_text("Memory", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+        Self::draw_live_badge(p, w, yel);
 
-        // 16-block LED matrix
-        let lit = ((pct as f32 / 100.0) * 16.0).round() as usize;
-        for i in 0..16 {
-            let col = (i % 8) as f32;
-            let row = (i / 8) as f32;
-            let c = if i < lit { Color::GOLD } else { Color::rgba(255, 255, 255, 0.12) };
-            p.fill_rounded(Rect::new(18.0 + col * 13.0, 46.0 + row * 19.0, 10.0, 15.0), 3.0, c);
+        // Website-style big hero metric
+        p.draw_text(&format!("{:.1} GB", tel.memory_used_gb), Rect::new(18.0, 36.0, 220.0, 36.0), 30.0, 700, Color::rgb(250, 204, 21), Align::Left, false);
+        p.draw_text(&format!("{pct}%"), Rect::new(w - 92.0, 44.0, 74.0, 26.0), 20.0, 600, Color::WHITE, Align::Right, false);
+        p.draw_text(&format!("of {:.1} GB in use", tel.memory_total_gb), Rect::new(18.0, 74.0, w - 36.0, 16.0), 11.0, 400, Color::INK3, Align::Left, false);
+
+        // 24-cell crisp LED matrix (12x2)
+        let cols = 12usize;
+        let gap = 4.0;
+        let cw_cell = (w - 36.0 - gap * (cols as f32 - 1.0)) / cols as f32;
+        let lit = ((pct as f32 / 100.0) * 24.0).round() as usize;
+        for i in 0..24 {
+            let col = (i % cols) as f32;
+            let row = (i / cols) as f32;
+            let c = if i < lit { yel } else { Color::rgba(255, 255, 255, 0.09) };
+            p.fill_rounded(Rect::new(18.0 + col * (cw_cell + gap), 100.0 + row * 16.0, cw_cell, 12.0), 3.0, c);
         }
-        p.draw_text(&format!("{pct}%"), Rect::new(136.0, 42.0, 120.0, 28.0), 26.0, 700, Color::WHITE, Align::Left, false);
-        p.draw_text(&format!("{:.1} GB of {:.1} GB", tel.memory_used_gb, tel.memory_total_gb), Rect::new(136.0, 72.0, 220.0, 16.0), 11.0, 400, Color::INK2, Align::Left, false);
 
-        // Bar
-        p.fill_rounded(Rect::new(18.0, 104.0, w - 36.0, 9.0), 4.5, Color::rgba(255, 255, 255, 0.10));
-        p.fill_rounded(Rect::new(18.0, 104.0, (w - 36.0) * (pct.min(100) as f32 / 100.0), 9.0), 4.5, Color::GOLD);
-        p.draw_text(&format!("In use  {:.1} GB        Free  {:.1} GB", tel.memory_used_gb, tel.memory_free_gb), Rect::new(18.0, 118.0, w - 36.0, 18.0), 10.5, 500, Color::INK2, Align::Left, false);
+        // Thin vivid bar
+        p.fill_rounded(Rect::new(18.0, 138.0, w - 36.0, 6.0), 3.0, Color::rgba(255, 255, 255, 0.10));
+        p.fill_rounded(Rect::new(18.0, 138.0, (w - 36.0) * (pct.min(100) as f32 / 100.0), 6.0), 3.0, yel);
 
         let cw = (w - 46.0) / 2.0;
-        let r1 = Rect::new(18.0, 148.0, cw, 52.0);
-        p.fill_rounded(r1, 12.0, Color::CARD);
-        p.draw_text(&format!("{:.1} of {:.1} GB", tel.memory_swap_used_gb, tel.memory_swap_total_gb), Rect::new(r1.x + 12.0, r1.y + 8.0, r1.w - 24.0, 20.0), 14.0, 600, Color::WHITE, Align::Left, false);
-        p.draw_text("Page file used", Rect::new(r1.x + 12.0, r1.y + 28.0, r1.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+        let r1 = Rect::new(18.0, 158.0, cw, 50.0);
+        p.fill_rounded(r1, 11.0, Color::rgba(255, 255, 255, 0.055));
+        p.stroke_rounded(r1, 11.0, Color::rgba(255, 255, 255, 0.06), 1.0);
+        p.draw_text(&format!("{:.1} of {:.1} GB", tel.memory_swap_used_gb, tel.memory_swap_total_gb), Rect::new(r1.x + 12.0, r1.y + 7.0, r1.w - 24.0, 20.0), 13.5, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Page file used", Rect::new(r1.x + 12.0, r1.y + 27.0, r1.w - 24.0, 15.0), 10.0, 400, Color::INK3, Align::Left, false);
 
-        let r2 = Rect::new(28.0 + cw, 148.0, cw, 52.0);
-        p.fill_rounded(r2, 12.0, Color::CARD);
-        p.draw_text(&format!("{:.1} GB", tel.memory_free_gb), Rect::new(r2.x + 12.0, r2.y + 8.0, r2.w - 24.0, 20.0), 14.0, 600, Color::WHITE, Align::Left, false);
-        p.draw_text("Available now", Rect::new(r2.x + 12.0, r2.y + 28.0, r2.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+        let r2 = Rect::new(28.0 + cw, 158.0, cw, 50.0);
+        p.fill_rounded(r2, 11.0, Color::rgba(255, 255, 255, 0.055));
+        p.stroke_rounded(r2, 11.0, Color::rgba(255, 255, 255, 0.06), 1.0);
+        p.draw_text(&format!("{:.1} GB", tel.memory_free_gb), Rect::new(r2.x + 12.0, r2.y + 7.0, r2.w - 24.0, 20.0), 13.5, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Available now", Rect::new(r2.x + 12.0, r2.y + 27.0, r2.w - 24.0, 15.0), 10.0, 400, Color::INK3, Align::Left, false);
 
         if !tel.ram_info.is_empty() {
-            p.draw_text(&tel.ram_info, Rect::new(18.0, 210.0, w - 36.0, 18.0), 11.0, 400, Color::INK3, Align::Left, false);
+            p.draw_text(&tel.ram_info, Rect::new(18.0, 218.0, w - 36.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
         }
 
-        p.draw_text("Using the most", Rect::new(18.0, 240.0, w - 36.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
+        p.line(18.0, 244.0, w - 18.0, 244.0, Color::rgba(255, 255, 255, 0.08), 1.0);
+        p.draw_text("Using the most", Rect::new(18.0, 253.0, w - 36.0, 16.0), 10.5, 400, Color::INK3, Align::Left, false);
         let max_mb = tel.top_memory_apps.iter().map(|a| a.memory_mb).fold(1.0_f32, f32::max);
         for (i, app) in tel.top_memory_apps.iter().take(5).enumerate() {
-            let y = 264.0 + i as f32 * 30.0;
+            let y = 276.0 + i as f32 * 30.0;
             let sz = if app.memory_mb >= 1024.0 {
                 format!("{:.1} GB", app.memory_mb / 1024.0)
             } else {
                 format!("{} MB", app.memory_mb.round() as u32)
             };
             p.draw_text(&app.name, Rect::new(18.0, y, w - 165.0, 22.0), 11.5, 500, Color::WHITE, Align::Left, false);
-            p.draw_text(&sz, Rect::new(w - 142.0, y, 56.0, 22.0), 11.0, 500, Color::INK2, Align::Right, false);
-            p.fill_rounded(Rect::new(w - 78.0, y + 8.0, 60.0, 6.0), 3.0, Color::rgba(255, 255, 255, 0.10));
-            p.fill_rounded(Rect::new(w - 78.0, y + 8.0, (60.0 * (app.memory_mb / max_mb)).max(3.0), 6.0), 3.0, Color::GOLD);
+            p.draw_text(&sz, Rect::new(w - 142.0, y, 56.0, 22.0), 11.0, 600, Color::INK2, Align::Right, false);
+            p.fill_rounded(Rect::new(w - 78.0, y + 8.0, 60.0, 5.5), 2.8, Color::rgba(255, 255, 255, 0.10));
+            p.fill_rounded(Rect::new(w - 78.0, y + 8.0, (60.0 * (app.memory_mb / max_mb)).max(3.0), 5.5), 2.8, yel);
         }
     }
 
     fn draw_network(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32) {
         let Some(tel) = state.data.lock().unwrap().telemetry.clone() else { return; };
-        p.draw_text("Network", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+        let em = Color::EMERALD;
         let fmt = |kb: f64| if kb >= 1024.0 { format!("{:.1} MB/s", kb / 1024.0) } else { format!("{:.1} KB/s", kb) };
-        p.draw_text(&format!("↓ {}", fmt(tel.net_rx_kbps)), Rect::new(18.0, 48.0, 100.0, 22.0), 12.0, 600, Color::rgb(94, 168, 255), Align::Left, false);
-        p.draw_text(&format!("↑ {}", fmt(tel.net_tx_kbps)), Rect::new(18.0, 76.0, 100.0, 22.0), 12.0, 500, Color::INK2, Align::Left, false);
+        p.draw_text("Network", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
+        Self::draw_live_badge(p, w, em);
 
-        // Dual bar charts
-        let bx = 122.0;
-        let bw = w - bx - 18.0;
-        let max_rx = tel.net_rx_history.iter().copied().fold(10.0, f64::max);
-        let max_tx = tel.net_tx_history.iter().copied().fold(10.0, f64::max);
-        let n = 18;
-        let each = (bw - (n - 1) as f32 * 2.0) / n as f32;
-        for i in 0..n {
-            let rv = *tel.net_rx_history.get(i).unwrap_or(&0.0);
-            let tv = *tel.net_tx_history.get(i).unwrap_or(&0.0);
-            let x = bx + i as f32 * (each + 2.0);
-            let rh = (22.0 * (rv / max_rx) as f32).max(3.0);
-            let th = (22.0 * (tv / max_tx) as f32).max(3.0);
-            p.fill_rounded(Rect::new(x, 70.0 - rh, each, rh), 2.0, Color::rgb(94, 168, 255));
-            p.fill_rounded(Rect::new(x, 98.0 - th, each, th), 2.0, Color::rgba(255, 255, 255, 0.35));
-        }
+        // Website-style big emerald hero readout + smooth area chart
+        p.draw_text(&fmt(tel.net_rx_kbps), Rect::new(18.0, 36.0, w - 36.0, 36.0), 30.0, 700, em, Align::Left, false);
+        let adapter = if tel.net_adapter.is_empty() { "Connected" } else { &tel.net_adapter };
+        p.draw_text(&format!("Down  ·  Up {}  ·  {adapter}", fmt(tel.net_tx_kbps)), Rect::new(18.0, 74.0, w - 36.0, 16.0), 11.0, 400, Color::INK3, Align::Left, false);
 
-        p.draw_text(if tel.net_adapter.is_empty() { "Connected" } else { &tel.net_adapter }, Rect::new(18.0, 124.0, w - 36.0, 22.0), 14.0, 600, Color::WHITE, Align::Left, false);
-        p.draw_text("Live adapter telemetry", Rect::new(18.0, 146.0, w - 36.0, 16.0), 11.0, 400, Color::INK3, Align::Left, false);
+        let rx_hist: Vec<f32> = tel.net_rx_history.iter().map(|&v| v as f32).collect();
+        let max_rx = rx_hist.iter().copied().fold(20.0_f32, f32::max);
+        let cr = Rect::new(18.0, 98.0, w - 36.0, 56.0);
+        p.fill_rounded(cr, 11.0, Color::rgba(255, 255, 255, 0.04));
+        p.area_chart(cr, &rx_hist, max_rx, em, em.with_alpha(0.24), 1.8);
 
         let cw = (w - 46.0) / 2.0;
-        let r1 = Rect::new(18.0, 178.0, cw, 54.0);
-        p.fill_rounded(r1, 12.0, Color::CARD);
-        p.draw_text(&format!("{:.2} GB", tel.net_total_rx_gb), Rect::new(r1.x + 12.0, r1.y + 8.0, r1.w - 24.0, 20.0), 15.0, 600, Color::WHITE, Align::Left, false);
-        p.draw_text("Received since start", Rect::new(r1.x + 12.0, r1.y + 30.0, r1.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+        let r1 = Rect::new(18.0, 168.0, cw, 52.0);
+        p.fill_rounded(r1, 11.0, Color::rgba(255, 255, 255, 0.055));
+        p.stroke_rounded(r1, 11.0, Color::rgba(255, 255, 255, 0.06), 1.0);
+        p.draw_text(&format!("{:.2} GB", tel.net_total_rx_gb), Rect::new(r1.x + 12.0, r1.y + 8.0, r1.w - 24.0, 20.0), 14.5, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Received since start", Rect::new(r1.x + 12.0, r1.y + 29.0, r1.w - 24.0, 15.0), 10.0, 400, Color::INK3, Align::Left, false);
 
-        let r2 = Rect::new(28.0 + cw, 178.0, cw, 54.0);
-        p.fill_rounded(r2, 12.0, Color::CARD);
-        p.draw_text(&format!("{:.2} GB", tel.net_total_tx_gb), Rect::new(r2.x + 12.0, r2.y + 8.0, r2.w - 24.0, 20.0), 15.0, 600, Color::WHITE, Align::Left, false);
-        p.draw_text("Sent since start", Rect::new(r2.x + 12.0, r2.y + 30.0, r2.w - 24.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
+        let r2 = Rect::new(28.0 + cw, 168.0, cw, 52.0);
+        p.fill_rounded(r2, 11.0, Color::rgba(255, 255, 255, 0.055));
+        p.stroke_rounded(r2, 11.0, Color::rgba(255, 255, 255, 0.06), 1.0);
+        p.draw_text(&format!("{:.2} GB", tel.net_total_tx_gb), Rect::new(r2.x + 12.0, r2.y + 8.0, r2.w - 24.0, 20.0), 14.5, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Sent since start", Rect::new(r2.x + 12.0, r2.y + 29.0, r2.w - 24.0, 15.0), 10.0, 400, Color::INK3, Align::Left, false);
 
+        p.line(18.0, 234.0, w - 18.0, 234.0, Color::rgba(255, 255, 255, 0.08), 1.0);
         for (i, (k, v)) in [
             ("This PC's address", if tel.net_ip.is_empty() { "—" } else { &tel.net_ip }),
             ("The router", if tel.net_gateway.is_empty() { "—" } else { &tel.net_gateway }),
             ("Name servers", if tel.net_dns.is_empty() { "—" } else { &tel.net_dns }),
         ].iter().enumerate() {
-            let y = 250.0 + i as f32 * 26.0;
+            let y = 246.0 + i as f32 * 26.0;
             p.draw_text(k, Rect::new(18.0, y, 160.0, 20.0), 11.5, 400, Color::INK3, Align::Left, false);
             p.draw_text(v, Rect::new(180.0, y, w - 198.0, 20.0), 11.5, 500, Color::WHITE, Align::Right, false);
         }
 
         let br = Rect::new(18.0, h - 50.0, 170.0, 32.0);
-        p.fill_rounded(br, 16.0, if self.hover_id.as_deref() == Some("act:wifi_settings") { Color::CARD_HOVER } else { Color::CARD });
+        p.fill_rounded(br, 10.0, if self.hover_id.as_deref() == Some("act:wifi_settings") { Color::CARD_HOVER } else { Color::rgba(255, 255, 255, 0.08) });
         p.draw_text("Open Network settings", br, 11.5, 500, Color::WHITE, Align::Center, false);
         self.hits.push(HitRegion { rect: br, id: "act:wifi_settings".into(), tooltip: None });
     }
@@ -721,48 +752,79 @@ impl PanelView {
             let d = state.data.lock().unwrap();
             (d.telemetry.clone(), d.config.temperature_unit.clone())
         };
-        let cpu_t = tel.as_ref().and_then(|t| t.cpu_temp_c);
-        let gpu_t = tel.as_ref().and_then(|t| t.gpu_temp_c);
         let temps = tel.map(|t| t.temps).unwrap_or_default();
         let warmest = temps.iter().map(|t| t.celsius).reduce(f32::max);
-        let fmt = |c: f32| if tu == "F" { format!("{}°", (c * 1.8 + 32.0).round() as i32) } else { format!("{}°", c.round() as i32) };
-        let pct = warmest.map(|c| ((c - 20.0) / 80.0 * 100.0).clamp(10.0, 100.0)).unwrap_or(0.0);
+        let unit = if tu == "F" { "°F" } else { "°C" };
+        let fmt = |c: f32| if tu == "F" { format!("{}{unit}", (c * 1.8 + 32.0).round() as i32) } else { format!("{}{unit}", c.round() as i32) };
+        let orange = Color::rgb(249, 115, 22);
+        let hero_col = warmest.map(|c| {
+            if c >= 80.0 { Color::ROSE } else if c >= 65.0 { Color::rgb(251, 191, 36) } else { orange }
+        }).unwrap_or(Color::INK2);
 
         p.draw_text("Temperature", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
-        p.arc_ring(52.0, 82.0, 28.0, pct, 6.0, Color::rgba(255, 255, 255, 0.10), Color::GOLD);
-        p.draw_text(&warmest.map(fmt).unwrap_or_else(|| "—".into()), Rect::new(24.0, 66.0, 56.0, 32.0), 15.0, 700, Color::WHITE, Align::Center, false);
-        p.draw_text(if warmest.is_some() { "At its warmest" } else { "No sensor exposed" }, Rect::new(98.0, 62.0, w - 116.0, 22.0), 14.0, 600, Color::WHITE, Align::Left, false);
-        let summary = match (cpu_t, gpu_t) {
-            (Some(c), Some(g)) => format!("CPU {}  ·  GPU {}", fmt(c), fmt(g)),
-            (Some(c), None) => format!("CPU {}", fmt(c)),
-            (None, Some(g)) => format!("GPU {}", fmt(g)),
-            (None, None) => format!("{} sensors measured", temps.len()),
-        };
-        p.draw_text(&summary, Rect::new(98.0, 84.0, w - 116.0, 18.0), 11.5, 500, Color::INK2, Align::Left, false);
+        Self::draw_live_badge(p, w, hero_col);
+
+        // Website-style big vivid hero readout + subtitle + hairline divider
+        p.draw_text(&warmest.map(fmt).unwrap_or_else(|| "—".into()), Rect::new(18.0, 36.0, w - 36.0, 40.0), 34.0, 700, hero_col, Align::Left, false);
+        p.draw_text(
+            if warmest.is_some() { "Thermal zone overview" } else { "No thermal sensor exposed" },
+            Rect::new(18.0, 78.0, w - 36.0, 18.0),
+            11.5,
+            400,
+            Color::INK3,
+            Align::Left,
+            false,
+        );
+        p.line(18.0, 108.0, w - 18.0, 108.0, Color::rgba(255, 255, 255, 0.08), 1.0);
 
         for (i, t) in temps.iter().enumerate() {
-            let y = 136.0 + i as f32 * 42.0;
-            p.draw_text(&t.label, Rect::new(18.0, y, w - 90.0, 18.0), 12.0, 400, Color::INK2, Align::Left, false);
-            p.draw_text(&fmt(t.celsius), Rect::new(w - 72.0, y, 54.0, 18.0), 12.0, 600, Color::WHITE, Align::Right, false);
+            let y = 122.0 + i as f32 * 44.0;
+            let lbl_lower = t.label.to_lowercase();
+            let bc = if t.celsius >= 80.0 {
+                Color::ROSE
+            } else if i == 0 || lbl_lower.contains("cpu") {
+                orange
+            } else if i == 1 || lbl_lower.contains("rtx") || lbl_lower.contains("gpu") || lbl_lower.contains("radeon") {
+                Color::rgb(251, 191, 36)
+            } else {
+                Color::GOLD
+            };
+            p.draw_text(&t.label, Rect::new(18.0, y, w - 90.0, 18.0), 12.0, 500, Color::rgba(245, 245, 247, 0.84), Align::Left, false);
+            p.draw_text(&fmt(t.celsius), Rect::new(w - 78.0, y, 60.0, 18.0), 12.0, 600, Color::WHITE, Align::Right, false);
             let fp = ((t.celsius - 20.0) / 80.0 * 100.0).clamp(8.0, 100.0);
-            let bc = if t.celsius >= 80.0 { Color::ROSE } else if t.celsius >= 65.0 { Color::AMBER } else { Color::GOLD };
-            p.fill_rounded(Rect::new(18.0, y + 22.0, w - 36.0, 6.0), 3.0, Color::rgba(255, 255, 255, 0.10));
-            p.fill_rounded(Rect::new(18.0, y + 22.0, (w - 36.0) * fp / 100.0, 6.0), 3.0, bc);
+            p.fill_rounded(Rect::new(18.0, y + 23.0, w - 36.0, 6.0), 3.0, Color::rgba(255, 255, 255, 0.10));
+            p.fill_rounded(Rect::new(18.0, y + 23.0, (w - 36.0) * fp / 100.0, 6.0), 3.0, bc);
         }
 
-        p.draw_text("Live ACPI thermal zone & GPU hardware sensors.", Rect::new(18.0, h - 38.0, w - 36.0, 24.0), 10.5, 400, Color::INK3, Align::Left, true);
+        p.draw_text("Live ACPI thermal zone & GPU hardware sensors.", Rect::new(18.0, h - 30.0, w - 36.0, 18.0), 10.0, 400, Color::INK3, Align::Left, false);
     }
 
     fn draw_disk(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32) {
         let Some(tel) = state.data.lock().unwrap().telemetry.clone() else { return; };
+        let terra = Color::ORANGE;
         p.draw_text("Storage", Rect::new(18.0, 14.0, 200.0, 20.0), 11.5, 500, Color::INK2, Align::Left, false);
-        p.draw_text("Local Drives", Rect::new(18.0, 50.0, 160.0, 22.0), 13.0, 600, Color::WHITE, Align::Left, false);
-        p.draw_text(&format!("{:.0} GB free", tel.disk_free_gb), Rect::new(w - 140.0, 50.0, 122.0, 22.0), 14.0, 600, Color::WHITE, Align::Right, false);
-        p.fill_rounded(Rect::new(18.0, 84.0, w - 36.0, 8.0), 4.0, Color::rgba(255, 255, 255, 0.10));
-        p.fill_rounded(Rect::new(18.0, 84.0, (w - 36.0) * (tel.disk_percent.clamp(0.0, 100.0) / 100.0), 8.0), 4.0, Color::ORANGE);
-        p.draw_text(&format!("{:.0} GB used of {:.0} GB, {}% full", tel.disk_used_gb, tel.disk_total_gb, tel.disk_percent.round() as u32), Rect::new(18.0, 102.0, w - 36.0, 18.0), 11.0, 400, Color::INK3, Align::Left, false);
-        let br = Rect::new(18.0, h - 48.0, 162.0, 32.0);
-        p.fill_rounded(br, 16.0, Color::CARD);
+        Self::draw_live_badge(p, w, terra);
+
+        p.draw_text(&format!("{:.0} GB free", tel.disk_free_gb), Rect::new(18.0, 38.0, w - 36.0, 34.0), 28.0, 700, Color::WHITE, Align::Left, false);
+        p.draw_text(&format!("C: Windows · {:.0} of {:.0} GB used ({}%)", tel.disk_used_gb, tel.disk_total_gb, tel.disk_percent.round() as u32), Rect::new(18.0, 74.0, w - 36.0, 16.0), 11.0, 400, Color::INK3, Align::Left, false);
+        p.fill_rounded(Rect::new(18.0, 100.0, w - 36.0, 6.5), 3.2, Color::rgba(255, 255, 255, 0.10));
+        p.fill_rounded(Rect::new(18.0, 100.0, (w - 36.0) * (tel.disk_percent.clamp(0.0, 100.0) / 100.0), 6.5), 3.2, terra);
+
+        let cw = (w - 46.0) / 2.0;
+        let r1 = Rect::new(18.0, 120.0, cw, 48.0);
+        p.fill_rounded(r1, 10.0, Color::rgba(255, 255, 255, 0.055));
+        p.stroke_rounded(r1, 10.0, Color::rgba(255, 255, 255, 0.06), 1.0);
+        p.draw_text(&format!("{:.0} GB", tel.disk_used_gb), Rect::new(r1.x + 12.0, r1.y + 6.0, r1.w - 24.0, 20.0), 14.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Used space", Rect::new(r1.x + 12.0, r1.y + 26.0, r1.w - 24.0, 15.0), 10.0, 400, Color::INK3, Align::Left, false);
+
+        let r2 = Rect::new(28.0 + cw, 120.0, cw, 48.0);
+        p.fill_rounded(r2, 10.0, Color::rgba(255, 255, 255, 0.055));
+        p.stroke_rounded(r2, 10.0, Color::rgba(255, 255, 255, 0.06), 1.0);
+        p.draw_text(&format!("{}%", tel.disk_percent.round() as u32), Rect::new(r2.x + 12.0, r2.y + 6.0, r2.w - 24.0, 20.0), 14.0, 600, Color::WHITE, Align::Left, false);
+        p.draw_text("Capacity full", Rect::new(r2.x + 12.0, r2.y + 26.0, r2.w - 24.0, 15.0), 10.0, 400, Color::INK3, Align::Left, false);
+
+        let br = Rect::new(18.0, h - 46.0, 162.0, 30.0);
+        p.fill_rounded(br, 9.0, Color::rgba(255, 255, 255, 0.08));
         p.draw_text("Open Storage settings", br, 11.5, 500, Color::WHITE, Align::Center, false);
         self.hits.push(HitRegion { rect: br, id: "act:storage".into(), tooltip: None });
     }
