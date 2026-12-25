@@ -1,8 +1,10 @@
 use crate::models::NotificationItem;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static SEEN_IDS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static PRIMED: AtomicBool = AtomicBool::new(false);
 
 fn seen() -> &'static Mutex<HashSet<String>> {
     SEEN_IDS.get_or_init(|| Mutex::new(HashSet::new()))
@@ -34,6 +36,7 @@ pub fn poll_windows_notifications() -> Vec<NotificationItem> {
         return Vec::new();
     };
 
+    let is_priming = !PRIMED.swap(true, Ordering::SeqCst);
     let mut fresh = Vec::new();
     let count = list.Size().unwrap_or(0);
     for i in 0..count {
@@ -48,6 +51,10 @@ pub fn poll_windows_notifications() -> Vec<NotificationItem> {
                 continue;
             }
             s.insert(id.clone());
+        }
+        if is_priming {
+            // Seed existing Action Center items silently on launch so old alerts never spam the notch!
+            continue;
         }
         let app_name = n
             .AppInfo()

@@ -544,6 +544,7 @@ impl AppState {
                         .unwrap_or_default();
                     let now_ms = chrono::Utc::now().timestamp_millis() as u64;
                     let mut changed = false;
+                    let mut latest_toast: Option<NotificationItem> = None;
                     for item in fresh {
                         let _ = st.db.record_notification(&item);
                         let mut d = st.data.lock().unwrap();
@@ -551,11 +552,15 @@ impl AppState {
                         let app_lc = item.app_name.to_lowercase();
                         let muted = d.config.muted_notification_apps.iter().any(|m| m.eq_ignore_ascii_case(&app_lc));
                         let show_pop = d.config.show_toast_popups;
-                        let dur_ms = d.config.toast_duration_secs.clamp(2, 30) * 1000;
                         if show_pop && !dnd && !muted {
-                            d.toast = Some((item, now_ms + dur_ms));
+                            latest_toast = Some(item);
                         }
                         changed = true;
+                    }
+                    if let Some(item) = latest_toast {
+                        let mut d = st.data.lock().unwrap();
+                        let dur_ms = d.config.toast_duration_secs.clamp(2, 30) * 1000;
+                        d.toast = Some((item, now_ms + dur_ms));
                     }
                     {
                         let mut d = st.data.lock().unwrap();
