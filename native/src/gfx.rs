@@ -1317,8 +1317,35 @@ impl<'a> Painter<'a> {
 
     pub fn icon_moon(&self, cx: f32, cy: f32, s: f32, c: Color) {
         let r = s * 0.34;
-        self.stroke_circle(cx, cy, r, c, 1.3);
-        self.fill_circle(cx + r * 0.48, cy - r * 0.34, r * 0.78, Color::rgba(8, 9, 12, 0.94));
+        // Crisp geometric crescent (transparent inside — works on live rf-glass!)
+        let pts = 14;
+        let start = -0.35_f32;
+        let end = 4.20_f32;
+        let mut prev: Option<(f32, f32)> = None;
+        for i in 0..=pts {
+            let a = start + (end - start) * (i as f32 / pts as f32);
+            let px = cx + a.cos() * r;
+            let py = cy + a.sin() * r;
+            if let Some((lx, ly)) = prev {
+                self.line(lx, ly, px, py, c, 1.35);
+            }
+            prev = Some((px, py));
+        }
+        let ix = cx + r * 0.38;
+        let iy = cy - r * 0.30;
+        let ir = r * 0.72;
+        let mut prev2: Option<(f32, f32)> = None;
+        let s2 = 0.65_f32;
+        let e2 = 3.15_f32;
+        for i in 0..=10 {
+            let a = s2 + (e2 - s2) * (i as f32 / 10.0);
+            let px = ix + a.cos() * ir;
+            let py = iy + a.sin() * ir;
+            if let Some((lx, ly)) = prev2 {
+                self.line(lx, ly, px, py, c, 1.25);
+            }
+            prev2 = Some((px, py));
+        }
     }
 
     pub fn icon_restart(&self, cx: f32, cy: f32, s: f32, c: Color) {

@@ -1220,8 +1220,7 @@ impl PanelView {
             (d.installed_apps.clone(), d.pinned_apps.clone(), d.config.clone())
         };
 
-        // Oriel 00:19.333: deep obsidian glass flush with rf-glass rounded corners (zero inner corner seam)
-        p.fill_rounded(Rect::new(0.0, 0.0, w, h), 18.0, Color::rgba(4, 5, 8, 0.86));
+        // Pure live rf-glass refraction (matches Home, Quick Controls, and the top bar!)
 
         // Top search bar: crisp magnifier, blinking caret, subtle mic (Win+H), and esc keycap
         p.icon_search(28.0, 29.0, 16.0, if self.search_query.is_empty() { Color::INK2 } else { accent });
