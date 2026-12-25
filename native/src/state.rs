@@ -24,9 +24,6 @@ pub const WM_APP_QUIT: u32 = 0x8000 + 105;
 pub const WM_APP_TRAY: u32 = 0x8000 + 110;
 
 pub const MASCOT_IDLE: &[u8] = include_bytes!("../../src/assets/mascot/idle.png");
-pub const MASCOT_BLINK: &[u8] = include_bytes!("../../src/assets/mascot/blink.png");
-pub const MASCOT_WINK: &[u8] = include_bytes!("../../src/assets/mascot/wink.png");
-pub const MASCOT_SLEEPY: &[u8] = include_bytes!("../../src/assets/mascot/sleepy.png");
 pub const MASCOT_IDLE_LIGHT: &[u8] = include_bytes!("../../src/assets/mascot/idle-light.png");
 pub const EARBUDS_SOUNDCORE: &[u8] = include_bytes!("../../src/assets/bluetooth/soundcore-r60i.png");
 pub const CONTROLLER_PS5: &[u8] = include_bytes!("../../src/assets/bluetooth/dualsense-ps5.png");

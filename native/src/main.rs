@@ -69,6 +69,7 @@ mod bt_popup;
 mod files_mgr;
 mod gfx;
 mod hotkeys;
+mod mascot;
 mod panel;
 mod state;
 mod switcher;

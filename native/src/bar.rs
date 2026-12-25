@@ -1,9 +1,7 @@
 use crate::models::{InstalledApp, WindowInfo};
 use crate::{system, win32};
 use crate::gfx::{Align, Color, GfxContext, HitRegion, LayeredSurface, Painter, Rect};
-use crate::state::{
-    format_countdown, AppState, PanelKind, MASCOT_BLINK, MASCOT_IDLE, MASCOT_SLEEPY, MASCOT_WINK,
-};
+use crate::state::{format_countdown, AppState, PanelKind};
 use chrono::Timelike;
 use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
@@ -28,6 +26,7 @@ pub struct BarView {
     pub dock_scales: Vec<f32>,
     pub dock_w: f32,
     pub live_glass: bool,
+    pub mascot: crate::mascot::MascotAnim,
 }
 
 #[derive(Clone)]
@@ -59,6 +58,7 @@ impl BarView {
             dock_scales: Vec::new(),
             dock_w: 200.0,
             live_glass: false,
+            mascot: crate::mascot::MascotAnim::new(),
         })
     }
 
@@ -761,7 +761,7 @@ impl BarView {
                 let max_view = 260.0;
                 let view_w = full_tw.min(max_view);
                 let cov_w = if m.cover_data_url.is_some() { 26.0 } else { 0.0 };
-                let mw = if cfg.mascot_enabled { 27.0 } else { 0.0 };
+                let mw = if cfg.mascot_enabled { 36.0 } else { 0.0 };
                 let target_w = (12.0 + cov_w + mw + view_w + 34.0).max(168.0);
                 let cw = self.spring_pill_w(target_w);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
@@ -774,11 +774,11 @@ impl BarView {
                     cx += 26.0;
                 }
                 if cfg.mascot_enabled {
-                    if let Some(bmp) = self.surface.get_or_load_bytes("m:idle", MASCOT_IDLE) {
-                        let groove = (self.anim_t * 6.4).sin() * 2.0;
-                        p.draw_bitmap(&bmp, Rect::new(cx, pill_y + 10.5 + groove, 23.0, 13.0));
-                    }
-                    cx += 27.0;
+                    let hovered = self.hover_id.as_deref() == Some("p:home");
+                    let mr = Rect::new(cx, pill_y + 8.5, 28.0, 19.0);
+                    self.mascot.step(self.dt, x as f32 + mr.x + mr.w * 0.5, y as f32 + mr.y + mr.h * 0.5, hovered, true, false);
+                    self.mascot.draw(&p, mr, accent, false, true);
+                    cx += 36.0;
                 }
                 let eq_x = cr.x + cr.w - 22.0;
                 let avail_w = (eq_x - 10.0 - cx).max(1.0);
@@ -804,7 +804,7 @@ impl BarView {
                 let txt = format!("{date_str}  {time_str}");
                 let (alpha, lift) = self.update_pill_text(&txt);
                 let tw = p.gfx.measure_text(&txt, 12.0, 600);
-                let mw = if cfg.mascot_enabled { 36.0 } else { 0.0 };
+                let mw = if cfg.mascot_enabled { 38.0 } else { 0.0 };
                 let target_w = 14.0 + mw + tw + 18.0;
                 let cw = self.spring_pill_w(target_w);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
@@ -812,35 +812,12 @@ impl BarView {
                 let mut cx = cr.x + 12.0;
                 if cfg.mascot_enabled {
                     let hr = now.hour();
-                    let cyc = self.anim_t % 12.0;
-                    let is_blink = (3.5..3.74).contains(&cyc) || (9.2..9.44).contains(&cyc);
-                    let is_wink = (6.0..6.85).contains(&cyc);
-                    let (key, bytes) = if hr >= 23 || hr < 6 {
-                        ("m:sleepy", MASCOT_SLEEPY)
-                    } else if is_blink {
-                        ("m:blink", MASCOT_BLINK)
-                    } else if is_wink {
-                        ("m:wink", MASCOT_WINK)
-                    } else {
-                        ("m:idle", MASCOT_IDLE)
-                    };
-                    let hop = if is_wink {
-                        let wp = (cyc - 6.0) / 0.85;
-                        -(wp * std::f32::consts::PI).sin() * 3.6
-                    } else {
-                        0.0
-                    };
-                    let bob = (self.anim_t * 2.4).sin() * 1.3 + hop;
-                    if let Some(bmp) = self.surface.get_or_load_bytes(key, bytes) {
-                        p.draw_bitmap(&bmp, Rect::new(cx, pill_y + 9.5 + bob, 30.0, 17.0));
-                    }
-                    if is_wink {
-                        let wp = (cyc - 6.0) / 0.85;
-                        let a = (wp * std::f32::consts::PI).sin();
-                        p.fill_circle(cx + 28.0, pill_y + 7.5 - a * 2.0, 1.9, accent.with_alpha(a));
-                        p.fill_circle(cx + 3.0, pill_y + 8.5 - a * 1.6, 1.4, Color::GOLD.with_alpha(a));
-                    }
-                    cx += 36.0;
+                    let sleepy = hr >= 23 || hr < 6;
+                    let hovered = self.hover_id.as_deref() == Some("p:home");
+                    let mr = Rect::new(cx, pill_y + 6.5, 34.0, 23.0);
+                    self.mascot.step(self.dt, x as f32 + mr.x + mr.w * 0.5, y as f32 + mr.y + mr.h * 0.5, hovered, false, sleepy);
+                    self.mascot.draw(&p, mr, accent, sleepy, false);
+                    cx += 38.0;
                 }
                 let clip_r = Rect::new(cx, pill_y, (cr.x + cr.w - 10.0 - cx).max(1.0), pill_h);
                 p.push_clip(clip_r);
