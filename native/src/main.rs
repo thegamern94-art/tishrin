@@ -74,6 +74,7 @@ mod panel;
 mod state;
 mod switcher;
 mod updater;
+mod widgets_extra;
 mod widgets_ui;
 
 use bar::{handle_direct_bar_action, id_to_panel, BarView, BAR_HEIGHT};
@@ -150,6 +151,8 @@ struct UiHost {
     panel_refresh_accum: f32,
     fullscreen_accum: f32,
     fullscreen_hidden: bool,
+    home_hover_secs: f32,
+    home_hover_fired: bool,
 }
 
 unsafe extern "system" fn island_wndproc(
@@ -550,6 +553,8 @@ fn main() {
                 panel_refresh_accum: 0.0,
                 fullscreen_accum: 0.0,
                 fullscreen_hidden: false,
+                home_hover_secs: 0.0,
+                home_hover_fired: false,
             });
         });
 
@@ -798,6 +803,22 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     // Live tick Stopwatch / Pomodoro / Colour Picker
                     if h.state.data.lock().unwrap().widgets_ui.tick(dt, &h.panel.kind) {
                         need_panel_redraw = true;
+                    }
+
+                    // Oriel-style hover-to-open Home panel (rest on center pill ~380ms)
+                    let on_home = h.bar.mouse_in_bar && h.bar.hover_id.as_deref() == Some("p:home");
+                    if !on_home {
+                        h.home_hover_secs = 0.0;
+                        h.home_hover_fired = false;
+                    } else if h.panel.kind == PanelKind::None && !h.home_hover_fired {
+                        h.home_hover_secs += dt;
+                        if h.home_hover_secs >= 0.38 {
+                            h.home_hover_fired = true;
+                            let cx = h.screen_w / 2;
+                            h.panel.open(PanelKind::Home, cx, &h.state);
+                            h.panel.render(h.panel_hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
+                            bt_vis_change = Some((h.panel_hwnd, true));
+                        }
                     }
 
                     // AirPods / Soundcore R60i NC floating connection popup card
@@ -1100,6 +1121,28 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                                     }
                                 }
                             }
+                            PanelKind::Github => {
+                                if vk == VK_BACK.0 { d.extra.github_input.pop(); }
+                                else if vk == VK_RETURN.0 {
+                                    let u = d.extra.github_input.clone();
+                                    drop(d);
+                                    h.state.refresh_github(u);
+                                    return;
+                                }
+                            }
+                            PanelKind::Connectors => {
+                                if vk == VK_BACK.0 { d.extra.connector_key_input.pop(); }
+                                else if vk == VK_RETURN.0 && !d.extra.connector_key_input.trim().is_empty() {
+                                    let prov = widgets_extra::CONNECTORS[d.extra.connector_idx].0.to_string();
+                                    let k = d.extra.connector_key_input.trim().to_string();
+                                    d.config.api_keys.insert(prov.clone(), k);
+                                    d.extra.connector_key_input.clear();
+                                    drop(d);
+                                    h.state.save_config();
+                                    h.state.refresh_connector(prov);
+                                    return;
+                                }
+                            }
                             PanelKind::ColorPicker => {
                                 if vk == VK_RETURN.0 {
                                     let (r, g, b) = d.widgets_ui.picker_rgb;
@@ -1150,6 +1193,12 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                                 }
                                 PanelKind::Calendar => {
                                     h.panel.cal_input.push(c);
+                                }
+                                PanelKind::Github => {
+                                    h.state.data.lock().unwrap().extra.github_input.push(c);
+                                }
+                                PanelKind::Connectors => {
+                                    h.state.data.lock().unwrap().extra.connector_key_input.push(c);
                                 }
                                 _ => {}
                             }

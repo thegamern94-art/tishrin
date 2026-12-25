@@ -68,6 +68,11 @@ pub enum PanelKind {
     Currency,
     ColorPicker,
     Progress,
+    // Phase 3: Live Online & Connector Widgets
+    Headlines,
+    Markets,
+    Github,
+    Connectors,
 }
 
 pub struct SharedData {
@@ -101,6 +106,7 @@ pub struct SharedData {
     pub update_status: crate::updater::UpdateStatus,
     pub files_status: crate::files_mgr::FilesStatus,
     pub widgets_ui: crate::widgets_ui::WidgetsUiState,
+    pub extra: crate::widgets_extra::ExtraWidgetsState,
     pub bar_hwnd: isize,
     pub panel_hwnd: isize,
     pub switcher_hwnd: isize,
@@ -160,6 +166,7 @@ impl AppState {
                     crate::files_mgr::FilesStatus::Idle
                 },
                 widgets_ui: crate::widgets_ui::WidgetsUiState::new(),
+                extra: crate::widgets_extra::ExtraWidgetsState::default(),
                 bar_hwnd: 0,
                 panel_hwnd: 0,
                 switcher_hwnd: 0,
@@ -226,6 +233,97 @@ impl AppState {
                 let mut d = st.data.lock().unwrap();
                 d.widgets_ui.local_ip = ip;
                 d.widgets_ui.ping_ms = ping;
+            }
+            st.notify_redraw();
+        });
+    }
+
+    pub fn refresh_headlines(self: &Arc<Self>) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            let (src, custom) = {
+                let mut d = st.data.lock().unwrap();
+                if d.extra.headlines_loading { return; }
+                d.extra.headlines_loading = true;
+                (
+                    crate::widgets_extra::RSS_SOURCES[d.extra.rss_source.min(2)].to_string(),
+                    d.config.custom_rss_url.clone(),
+                )
+            };
+            st.notify_redraw();
+            let items = widgets::service::fetch_headlines(&src, &custom).await;
+            {
+                let mut d = st.data.lock().unwrap();
+                d.extra.headlines_loading = false;
+                d.extra.headlines = items;
+            }
+            st.notify_redraw();
+        });
+    }
+
+    pub fn refresh_markets(self: &Arc<Self>) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            {
+                let mut d = st.data.lock().unwrap();
+                if d.extra.markets_loading { return; }
+                d.extra.markets_loading = true;
+            }
+            st.notify_redraw();
+            let quotes = widgets::service::fetch_crypto_quotes().await;
+            {
+                let mut d = st.data.lock().unwrap();
+                d.extra.markets_loading = false;
+                d.extra.markets = quotes;
+            }
+            st.notify_redraw();
+        });
+    }
+
+    pub fn refresh_github(self: &Arc<Self>, username: String) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            let user = username.trim().to_string();
+            if user.is_empty() { return; }
+            let token = {
+                let mut d = st.data.lock().unwrap();
+                d.extra.github_loading = true;
+                d.config.github_username = user.clone();
+                d.config.api_keys.get("github").cloned()
+            };
+            st.save_config();
+            let summary = widgets::service::fetch_github_summary(&user, token.as_deref()).await;
+            {
+                let mut d = st.data.lock().unwrap();
+                d.extra.github_loading = false;
+                d.extra.github = Some(summary);
+            }
+            st.notify_redraw();
+        });
+    }
+
+    pub fn refresh_connector(self: &Arc<Self>, provider: String) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            let key = {
+                let mut d = st.data.lock().unwrap();
+                let k = d.config.api_keys.get(&provider).cloned().unwrap_or_default();
+                if k.trim().is_empty() {
+                    d.extra.connector_data = None;
+                    d.extra.connector_status = "Paste a read-only API key and click Save.".into();
+                    return;
+                }
+                d.extra.connector_loading = true;
+                d.extra.connector_status = format!("Querying {provider}…");
+                k
+            };
+            st.notify_redraw();
+            let data = widgets::connectors::fetch_connector_data(&provider, &key).await;
+            {
+                let mut d = st.data.lock().unwrap();
+                d.extra.connector_loading = false;
+                d.extra.connector_status = if data.ok { "Live data loaded".into() } else { data.subtitle.clone() };
+                d.extra.connector_data = Some(data);
             }
             st.notify_redraw();
         });

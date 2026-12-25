@@ -716,6 +716,54 @@ impl BarView {
                         self.hits.push(HitRegion { rect: r, id: "p:progress".into(), tooltip: Some("Day / Month / Year progress".into()) });
                         total
                     }
+                    "headlines" => {
+                        let total = 36.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:headlines"));
+                        p.draw_text("📰", r, 12.5, 600, Color::INK2, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:headlines".into(), tooltip: Some("Headlines (RSS)".into()) });
+                        total
+                    }
+                    "markets" => {
+                        let txt = {
+                            let d = state.data.lock().unwrap();
+                            d.extra.markets.first().map(|q| {
+                                if q.price >= 1000.0 { format!("{} ${:.0}", q.symbol, q.price) } else { format!("{} ${:.2}", q.symbol, q.price) }
+                            }).unwrap_or_else(|| "BTC".into())
+                        };
+                        let tw = p.gfx.measure_text(&txt, 11.0, 600);
+                        let total = (tw + 20.0).max(46.0);
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:markets"));
+                        p.draw_text(&txt, r, 11.0, 600, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:markets".into(), tooltip: Some("Crypto & Markets".into()) });
+                        total
+                    }
+                    "github" => {
+                        let txt = {
+                            let d = state.data.lock().unwrap();
+                            d.extra.github.as_ref().map(|g| format!("GH {}", g.commits_today)).unwrap_or_else(|| "GH".into())
+                        };
+                        let tw = p.gfx.measure_text(&txt, 11.0, 600);
+                        let total = (tw + 20.0).max(42.0);
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:github"));
+                        p.draw_text(&txt, r, 11.0, 600, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:github".into(), tooltip: Some("GitHub activity".into()) });
+                        total
+                    }
+                    "connectors" => {
+                        let total = 36.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:connectors"));
+                        p.draw_text("⚡", r, 12.5, 600, accent, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:connectors".into(), tooltip: Some("API Connectors".into()) });
+                        total
+                    }
                     _ => {
                         continue;
                     }
@@ -1011,6 +1059,10 @@ pub fn id_to_panel(id: &str) -> Option<PanelKind> {
         "p:currency" => Some(PanelKind::Currency),
         "p:picker" => Some(PanelKind::ColorPicker),
         "p:progress" => Some(PanelKind::Progress),
+        "p:headlines" => Some(PanelKind::Headlines),
+        "p:markets" => Some(PanelKind::Markets),
+        "p:github" => Some(PanelKind::Github),
+        "p:connectors" => Some(PanelKind::Connectors),
         "w:ai_usage" | "w:ai" => Some(PanelKind::AiUsage),
         "w:cpu" => Some(PanelKind::Cpu),
         "w:gpu" => Some(PanelKind::Gpu),

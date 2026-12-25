@@ -113,6 +113,10 @@ impl PanelView {
             PanelKind::Currency => (372, 348),
             PanelKind::ColorPicker => (360, 274),
             PanelKind::Progress => (380, 290),
+            PanelKind::Headlines => (420, 424),
+            PanelKind::Markets => (384, 388),
+            PanelKind::Github => (396, 286),
+            PanelKind::Connectors => (432, 386),
         }
     }
 
@@ -155,6 +159,29 @@ impl PanelView {
         }
         if kind == PanelKind::ColorPicker {
             state.data.lock().unwrap().widgets_ui.picker_live = true;
+        }
+        if kind == PanelKind::Headlines {
+            if state.data.lock().unwrap().extra.headlines.is_empty() {
+                state.refresh_headlines();
+            }
+        }
+        if kind == PanelKind::Markets {
+            if state.data.lock().unwrap().extra.markets.is_empty() {
+                state.refresh_markets();
+            }
+        }
+        if kind == PanelKind::Github {
+            let user = state.data.lock().unwrap().config.github_username.clone();
+            if !user.is_empty() && state.data.lock().unwrap().extra.github.is_none() {
+                state.refresh_github(user);
+            }
+        }
+        if kind == PanelKind::Connectors {
+            let prov = {
+                let d = state.data.lock().unwrap();
+                crate::widgets_extra::CONNECTORS[d.extra.connector_idx].0.to_string()
+            };
+            state.refresh_connector(prov);
         }
     }
 
@@ -310,6 +337,30 @@ impl PanelView {
                 PanelKind::Progress => {
                     let ws = snapshot_ws(state);
                     crate::widgets_ui::draw_progress(&mut p, &ws, state, pw as f32, ph as f32, accent);
+                }
+                PanelKind::Headlines => {
+                    let ex = state.data.lock().unwrap().extra.clone();
+                    crate::widgets_extra::draw_headlines(&mut p, &ex, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::Markets => {
+                    let ex = state.data.lock().unwrap().extra.clone();
+                    crate::widgets_extra::draw_markets(&mut p, &ex, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::Github => {
+                    let (ex, user) = {
+                        let d = state.data.lock().unwrap();
+                        (d.extra.clone(), d.config.github_username.clone())
+                    };
+                    crate::widgets_extra::draw_github(&mut p, &ex, &user, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::Connectors => {
+                    let (ex, has_key) = {
+                        let d = state.data.lock().unwrap();
+                        let prov = crate::widgets_extra::CONNECTORS[d.extra.connector_idx].0;
+                        let hk = d.config.api_keys.get(prov).map(|s| !s.trim().is_empty()).unwrap_or(false);
+                        (d.extra.clone(), hk)
+                    };
+                    crate::widgets_extra::draw_connectors(&mut p, &ex, has_key, pw as f32, ph as f32, accent, &mut self.hits);
                 }
                 PanelKind::None => {}
             }
@@ -1359,6 +1410,10 @@ impl PanelView {
                     ("currency", "Currency", "right"),
                     ("picker", "Colour picker", "right"),
                     ("progress", "Day/Year progress", "right"),
+                    ("headlines", "Headlines (RSS)", "right"),
+                    ("markets", "Crypto prices", "right"),
+                    ("github", "GitHub activity", "right"),
+                    ("connectors", "API Connectors", "right"),
                 ];
                 let rows = ((items.len() + 1) / 2) as f32;
                 let view_h = h - cy - 18.0;
@@ -1644,6 +1699,56 @@ impl PanelView {
             }
             s if s.starts_with("cal:del:") => {
                 let _ = state.db.delete_event(&s[8..]);
+            }
+            "hl:refresh" => state.refresh_headlines(),
+            s if s.starts_with("hl:src:") => {
+                if let Ok(idx) = s[7..].parse::<usize>() {
+                    state.data.lock().unwrap().extra.rss_source = idx.min(2);
+                    state.refresh_headlines();
+                }
+            }
+            "mk:refresh" => state.refresh_markets(),
+            "gh:load" => {
+                let u = {
+                    let d = state.data.lock().unwrap();
+                    if !d.extra.github_input.trim().is_empty() {
+                        d.extra.github_input.clone()
+                    } else {
+                        d.config.github_username.clone()
+                    }
+                };
+                state.refresh_github(u);
+            }
+            s if s.starts_with("conn:sel:") => {
+                if let Ok(idx) = s[9..].parse::<usize>() {
+                    let prov = {
+                        let mut d = state.data.lock().unwrap();
+                        d.extra.connector_idx = idx.min(crate::widgets_extra::CONNECTORS.len() - 1);
+                        d.extra.connector_key_input.clear();
+                        crate::widgets_extra::CONNECTORS[d.extra.connector_idx].0.to_string()
+                    };
+                    state.refresh_connector(prov);
+                }
+            }
+            "conn:save" => {
+                let (prov, key) = {
+                    let mut d = state.data.lock().unwrap();
+                    let p = crate::widgets_extra::CONNECTORS[d.extra.connector_idx].0.to_string();
+                    let k = d.extra.connector_key_input.trim().to_string();
+                    if !k.is_empty() {
+                        d.config.api_keys.insert(p.clone(), k.clone());
+                        d.extra.connector_key_input.clear();
+                    }
+                    (p, k)
+                };
+                if !key.is_empty() {
+                    state.save_config();
+                }
+                state.refresh_connector(prov);
+            }
+            s if s.starts_with("url:") => {
+                let _ = win32::tray::launch_target(&s[4..]);
+                return true;
             }
             "open:bt_settings" => {
                 let _ = win32::tray::launch_target("ms-settings:bluetooth");
