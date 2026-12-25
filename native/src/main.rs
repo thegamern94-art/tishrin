@@ -615,12 +615,15 @@ fn open_panel_kind(kind: PanelKind, anchor_cx: i32) {
                 PanelKind::Search | PanelKind::Home | PanelKind::Alerts | PanelKind::Calendar
             );
             h.bar.pulse_flare();
+            h.panel.origin_pill_w = h.bar.pill_w;
             h.panel.open(kind, anchor_cx, &h.state);
             h.panel
                 .render(h.panel_hwnd, &mut h.gfx, &h.state, h.screen_w, h.screen_h);
             show_hwnd = Some(h.panel_hwnd);
         }
     });
+    // Redraw bar immediately so the center pill swaps seamlessly into the Dynamic Island on frame 0!
+    render_bar();
     if let Some(hwnd) = show_hwnd {
         unsafe {
             if hide_now {
@@ -656,6 +659,7 @@ fn close_panel() {
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
         }
+        render_bar();
         trim_working_set();
     }
 }

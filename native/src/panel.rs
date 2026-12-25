@@ -21,6 +21,7 @@ pub struct PanelView {
     pub settings_tab: usize, // 0=General, 1=Quick, 2=Widgets, 3=About
     pub anim_alpha: u8,
     pub anim_t: f32,
+    pub origin_pill_w: f32,
     pub slide_from_top: bool,
     pub dragging_vol: bool,
     pub dragging_bri: bool,
@@ -49,6 +50,7 @@ impl PanelView {
             settings_tab: 0,
             anim_alpha: 255,
             anim_t: 1.0,
+            origin_pill_w: 170.0,
             slide_from_top: true,
             dragging_vol: false,
             dragging_bri: false,
@@ -104,7 +106,7 @@ impl PanelView {
             PanelKind::Home => (412, 520),
             PanelKind::Search => {
                 if self.search_query.trim().is_empty() {
-                    (520, 214)
+                    (480, 214)
                 } else {
                     let results = search::engine::run_search(&self.search_query, &d.installed_apps);
                     let shown = results.iter().take(7).collect::<Vec<_>>();
@@ -112,7 +114,7 @@ impl PanelView {
                         .iter()
                         .map(|r| if r.kind == "math" { 62 } else { 48 })
                         .sum();
-                    (520, (104 + rows_h).clamp(164, 496))
+                    (480, (104 + rows_h).clamp(164, 496))
                 }
             }
             PanelKind::Wallpaper => (560, 430),
@@ -203,42 +205,78 @@ impl PanelView {
         }
     }
 
-    /// Fluid Dynamic Island entrance morph (springy ease-out-back slide + fade + rf-glass opacity).
-    pub fn step_anim(&mut self, hwnd: HWND, dt: f32) -> bool {
-        if self.kind == PanelKind::None || self.anim_t >= 1.0 {
-            return false;
+    fn apply_morph_effects(&mut self, hwnd: HWND) {
+        let is_island = matches!(
+            self.kind,
+            PanelKind::Search | PanelKind::Home | PanelKind::Alerts | PanelKind::Calendar
+        );
+        if self.anim_t >= 0.995 {
+            self.anim_alpha = 255;
+            rf_glass::set_effects(
+                hwnd.0 as isize,
+                rf_glass::GlassEffects {
+                    opacity: 1.0,
+                    clip_rect: None,
+                    ..Default::default()
+                },
+            );
+            return;
         }
-        self.anim_t = (self.anim_t + dt / 0.24).min(1.0);
-        let t = self.anim_t;
+        let t = self.anim_t.clamp(0.0, 1.0);
         let inv = 1.0 - t;
-        // Ease-out cubic for opacity, gentle ease-out-back overshoot for slide
-        let alpha_eased = 1.0 - inv * inv * inv;
-        let c1 = 1.35;
+        // Fast physical glass snap + soft elastic cushion
+        let ease = 1.0 - inv * inv * inv * inv;
+        let c1 = 1.15;
         let c3 = c1 + 1.0;
-        let slide_eased = 1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2);
-        self.anim_alpha = (alpha_eased * 255.0).round().clamp(0.0, 255.0) as u8;
-        let slide = ((1.0 - slide_eased) * 18.0).round() as i32;
-        let py = if self.slide_from_top { self.y - slide } else { self.y + slide };
-        let clip = if self.anim_t >= 0.995 {
-            None
-        } else {
-            let h_frac = slide_eased.clamp(0.22, 1.0);
+        let spring = (1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)).clamp(0.0, 1.0);
+        // Content fades in slightly behind the physical glass morph (like Apple Dynamic Island / Oriel 00:05.333)
+        let content_t = ((t - 0.14) / 0.86).clamp(0.0, 1.0);
+        let content_alpha = 1.0 - (1.0 - content_t) * (1.0 - content_t);
+        self.anim_alpha = (content_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+
+        let fw = self.w.max(1) as f32;
+        let fh = self.h.max(1) as f32;
+        let clip = if is_island {
+            // Morph straight out of the EXACT center pill rect (origin_pill_w x 36) -> (pw x ph)!
+            let sw = self.origin_pill_w.clamp(120.0, fw);
+            let cur_w = sw + (fw - sw) * ease;
+            let cur_h = (36.0_f32.min(fh)) + (fh - 36.0_f32.min(fh)) * spring;
+            let x0 = ((fw - cur_w) * 0.5).max(0.0);
+            let x1 = (x0 + cur_w).min(fw);
             if self.slide_from_top {
-                Some([0.0, 0.0, self.w as f32, self.h as f32 * h_frac])
+                Some([x0, 0.0, x1, cur_h])
             } else {
-                let top = self.h as f32 * (1.0 - h_frac);
-                Some([0.0, top, self.w as f32, self.h as f32])
+                Some([x0, (fh - cur_h).max(0.0), x1, fh])
+            }
+        } else {
+            let h_frac = spring.clamp(0.24, 1.0);
+            if self.slide_from_top {
+                Some([0.0, 0.0, fw, fh * h_frac])
+            } else {
+                Some([0.0, fh * (1.0 - h_frac), fw, fh])
             }
         };
-        self.surface.present_only(hwnd, self.x, py, self.anim_alpha);
+
         rf_glass::set_effects(
             hwnd.0 as isize,
             rf_glass::GlassEffects {
-                opacity: alpha_eased,
+                // Glass stays solid and physical from frame 0 while stretching!
+                opacity: 0.72 + 0.28 * ease,
                 clip_rect: clip,
                 ..Default::default()
             },
         );
+    }
+
+    /// True seamless Dynamic Island morph (stretches outward & blooms downward from the exact pill rect).
+    pub fn step_anim(&mut self, hwnd: HWND, dt: f32) -> bool {
+        if self.kind == PanelKind::None || self.anim_t >= 1.0 {
+            return false;
+        }
+        self.anim_t = (self.anim_t + dt / 0.26).min(1.0);
+        self.apply_morph_effects(hwnd);
+        // Never shift y off-screen; stay locked right to the pill edge!
+        self.surface.present_only(hwnd, self.x, self.y, self.anim_alpha);
         true
     }
 
@@ -407,6 +445,7 @@ impl PanelView {
                 PanelKind::None => {}
             }
         }
+        self.apply_morph_effects(hwnd);
         self.surface.end_and_present(hwnd, self.x, self.y, self.anim_alpha);
     }
 
