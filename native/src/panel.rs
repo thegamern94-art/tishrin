@@ -481,6 +481,54 @@ impl PanelView {
                 }
                 PanelKind::None => {}
             }
+
+            // Universal liquid-glass hover glow, specular rim, and floating tooltip pill
+            // for EVERY interactive button across ALL 28+ panels!
+            if let Some(ref hid) = self.hover_id {
+                if let Some(hit) = self.hits.iter().rev().find(|h| h.id == *hid) {
+                    let hr = hit.rect;
+                    // Skip giant container hit regions
+                    if hr.w < pw as f32 * 0.96 && hr.h < ph as f32 * 0.5 {
+                        let rad = (hr.h * 0.42).clamp(8.0, 16.0);
+                        p.fill_rounded(
+                            Rect::new(hr.x - 1.5, hr.y - 1.5, hr.w + 3.0, hr.h + 3.0),
+                            rad + 1.5,
+                            accent.with_alpha(0.18),
+                        );
+                        p.fill_rounded(hr, rad, Color::rgba(255, 255, 255, 0.08));
+                        p.stroke_rounded(hr, rad, Color::rgba(255, 255, 255, 0.34), 1.0);
+                        if hr.w > 24.0 {
+                            let inset = (rad * 0.65).min(hr.w * 0.25);
+                            p.line(
+                                hr.x + inset,
+                                hr.y + 1.0,
+                                hr.x + hr.w - inset,
+                                hr.y + 1.0,
+                                Color::rgba(255, 255, 255, 0.62),
+                                1.1,
+                            );
+                        }
+                    }
+                    if let Some(ref tip) = hit.tooltip {
+                        let tw = p.gfx.measure_text(tip, 11.0, 600);
+                        let pill_w = tw + 20.0;
+                        let pill_h = 24.0;
+                        let cx = hr.x + hr.w * 0.5;
+                        let px = (cx - pill_w * 0.5).clamp(8.0, (pw as f32 - pill_w - 8.0).max(8.0));
+                        let py = if hr.y > pill_h + 10.0 {
+                            hr.y - pill_h - 8.0
+                        } else {
+                            (hr.y + hr.h + 8.0).min(ph as f32 - pill_h - 6.0)
+                        };
+                        let tr = Rect::new(px, py, pill_w, pill_h);
+                        p.fill_rounded(Rect::new(tr.x - 1.5, tr.y - 1.5, tr.w + 3.0, tr.h + 3.0), 13.5, accent.with_alpha(0.24));
+                        p.fill_rounded(tr, 12.0, Color::rgba(14, 16, 22, 0.90));
+                        p.stroke_rounded(tr, 12.0, Color::rgba(255, 255, 255, 0.34), 1.0);
+                        p.line(tr.x + 10.0, tr.y + 1.0, tr.x + tr.w - 10.0, tr.y + 1.0, Color::rgba(255, 255, 255, 0.58), 1.0);
+                        p.draw_text(tip, tr, 11.0, 600, Color::WHITE, Align::Center, false);
+                    }
+                }
+            }
         }
         self.apply_morph_effects(hwnd);
         self.surface.end_and_present(hwnd, self.x, self.y, self.anim_alpha);
@@ -1272,10 +1320,23 @@ impl PanelView {
         ];
         let iw = (w - 32.0 - 7.0 * 6.0) / 8.0;
         for (i, (sym, oid, tip)) in icons.iter().enumerate() {
-            let r = Rect::new(16.0 + i as f32 * (iw + 6.0), wy, iw, 28.0);
-            p.fill_rounded(r, 9.0, Color::CARD);
-            p.draw_text(sym, r, 12.0, 600, Color::WHITE, Align::Center, false);
-            self.hits.push(HitRegion { rect: r, id: (*oid).into(), tooltip: Some((*tip).into()) });
+            let hov = self.hover_id.as_deref() == Some(*oid);
+            let base_r = Rect::new(16.0 + i as f32 * (iw + 6.0), wy, iw, 28.0);
+            let draw_r = if hov {
+                Rect::new(base_r.x - 1.5, base_r.y - 2.5, base_r.w + 3.0, base_r.h + 3.0)
+            } else {
+                base_r
+            };
+            if hov {
+                p.fill_rounded(Rect::new(draw_r.x - 1.5, draw_r.y - 1.5, draw_r.w + 3.0, draw_r.h + 3.0), 11.5, accent.with_alpha(0.22));
+                p.fill_rounded(draw_r, 10.0, Color::rgba(255, 255, 255, 0.16));
+                p.stroke_rounded(draw_r, 10.0, Color::rgba(255, 255, 255, 0.42), 1.0);
+                p.line(draw_r.x + 8.0, draw_r.y + 1.0, draw_r.x + draw_r.w - 8.0, draw_r.y + 1.0, Color::rgba(255, 255, 255, 0.65), 1.0);
+            } else {
+                p.fill_rounded(draw_r, 9.0, Color::CARD);
+            }
+            p.draw_text(sym, draw_r, if hov { 13.5 } else { 12.0 }, 600, Color::WHITE, Align::Center, false);
+            self.hits.push(HitRegion { rect: base_r, id: (*oid).into(), tooltip: Some((*tip).into()) });
         }
 
         // Bottom footer: Quit + Open Settings
