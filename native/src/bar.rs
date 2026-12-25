@@ -1242,6 +1242,29 @@ pub fn get_cached_icon(state: &Arc<AppState>, target: &str) -> Option<String> {
     extracted
 }
 
+/// Non-blocking icon lookup for zero-lag typing in Start Search.
+/// Returns cached icon instantly or queues background Shell COM extraction.
+pub fn get_icon_nonblocking(state: &Arc<AppState>, target: &str) -> Option<String> {
+    {
+        let mut d = state.data.lock().unwrap();
+        if let Some(cached) = d.icon_cache.get(target) {
+            return cached.clone();
+        }
+        // Reserve slot immediately so we never spawn duplicate extractor threads per frame.
+        d.icon_cache.insert(target.to_string(), None);
+    }
+    let st = state.clone();
+    let tgt = target.to_string();
+    std::thread::spawn(move || {
+        let extracted = win32::icons::extract_app_icon_png(&tgt);
+        if extracted.is_some() {
+            st.data.lock().unwrap().icon_cache.insert(tgt, extracted);
+            st.notify_redraw();
+        }
+    });
+    None
+}
+
 fn build_dock(
     state: &Arc<AppState>,
     pins: &[InstalledApp],

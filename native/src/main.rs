@@ -660,21 +660,17 @@ fn force_close_panel() {
 }
 
 fn close_panel() {
-    let is_island = HOST.with(|cell| {
+    let started = HOST.with(|cell| {
         let Ok(mut guard) = cell.try_borrow_mut() else { return false };
         if let Some(h) = guard.as_mut() {
-            let island = matches!(
-                h.panel.kind,
-                PanelKind::Search | PanelKind::Home | PanelKind::Alerts | PanelKind::Calendar
-            );
-            if island {
+            if h.panel.kind != PanelKind::None {
                 h.panel.start_close();
                 return true;
             }
         }
         false
     });
-    if !is_island {
+    if !started {
         force_close_panel();
     }
 }
@@ -683,6 +679,15 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
     match msg {
         WM_APP_REDRAW => {
             render_bar();
+            let search_open = HOST.with(|c| {
+                c.borrow()
+                    .as_ref()
+                    .map(|h| h.panel.kind == PanelKind::Search)
+                    .unwrap_or(false)
+            });
+            if search_open {
+                render_panel();
+            }
             LRESULT(0)
         }
         WM_APP_OPEN_SEARCH => {

@@ -111,16 +111,11 @@ impl PanelView {
             PanelKind::AudioOutputs => (372, 320),
             PanelKind::Home => (412, 520),
             PanelKind::Search => {
+                // Keep ONE stable swapchain height while typing (zero DXGI resize stutter per keystroke!)
                 if self.search_query.trim().is_empty() {
                     (480, 214)
                 } else {
-                    let results = search::engine::run_search(&self.search_query, &d.installed_apps);
-                    let shown = results.iter().take(7).collect::<Vec<_>>();
-                    let rows_h: i32 = shown
-                        .iter()
-                        .map(|r| if r.kind == "math" { 62 } else { 48 })
-                        .sum();
-                    (480, (104 + rows_h).clamp(164, 496))
+                    (480, 446)
                 }
             }
             PanelKind::Wallpaper => (560, 430),
@@ -232,10 +227,6 @@ impl PanelView {
     }
 
     fn apply_morph_effects(&mut self, hwnd: HWND) {
-        let is_island = matches!(
-            self.kind,
-            PanelKind::Search | PanelKind::Home | PanelKind::Alerts | PanelKind::Calendar
-        );
         if !self.closing && self.anim_t >= 0.995 {
             self.anim_alpha = 255;
             rf_glass::set_effects(
@@ -266,37 +257,30 @@ impl PanelView {
 
         let fw = self.w.max(1) as f32;
         let fh = self.h.max(1) as f32;
-        let clip = if is_island {
-            let sw = self.from_w.clamp(120.0, fw.max(self.from_w));
-            let sh = self.from_h.clamp(36.0, fh.max(self.from_h));
-            let cur_w = (sw + (fw - sw) * ease).clamp(80.0, fw);
-            let cur_h = (sh + (fh - sh) * spring).clamp(36.0, fh);
-            let x0 = ((fw - cur_w) * 0.5).max(0.0);
-            let x1 = (x0 + cur_w).min(fw);
-            // Smooth liquid corner radius: pill-round (18px) when compact -> panel (22px) when open
-            let rad = 18.0 + (22.0 - 18.0) * ease;
-            rf_glass::set_options(
-                hwnd.0 as isize,
-                rf_glass::GlassOptions {
-                    dark: true,
-                    radius_px: Some(rad),
-                    cut_corners: true,
-                    shape: None,
-                    shadow: None,
-                },
-            );
-            if self.slide_from_top {
-                Some([x0, 0.0, x1, cur_h])
-            } else {
-                Some([x0, (fh - cur_h).max(0.0), x1, fh])
-            }
+        let sw = self.from_w.clamp(96.0, fw.max(self.from_w));
+        let sh = self.from_h.clamp(36.0, fh.max(self.from_h));
+        let cur_w = (sw + (fw - sw) * ease).clamp(80.0, fw);
+        let cur_h = (sh + (fh - sh) * spring).clamp(36.0, fh);
+        // Anchor horizontally to the exact pill you clicked (center for notch, local x for side widgets!)
+        let local_ax = ((self.anchor_cx - self.x) as f32).clamp(cur_w * 0.5, (fw - cur_w * 0.5).max(cur_w * 0.5));
+        let x0 = (local_ax - cur_w * 0.5).clamp(0.0, (fw - cur_w).max(0.0));
+        let x1 = (x0 + cur_w).min(fw);
+        // Smooth liquid corner radius: pill-round (18px) when compact -> panel (22px) when open
+        let rad = 18.0 + (22.0 - 18.0) * ease;
+        rf_glass::set_options(
+            hwnd.0 as isize,
+            rf_glass::GlassOptions {
+                dark: true,
+                radius_px: Some(rad),
+                cut_corners: true,
+                shape: None,
+                shadow: None,
+            },
+        );
+        let clip = if self.slide_from_top {
+            Some([x0, 0.0, x1, cur_h])
         } else {
-            let h_frac = spring.clamp(0.24, 1.0);
-            if self.slide_from_top {
-                Some([0.0, 0.0, fw, fh * h_frac])
-            } else {
-                Some([0.0, fh * (1.0 - h_frac), fw, fh])
-            }
+            Some([x0, (fh - cur_h).max(0.0), x1, fh])
         };
 
         rf_glass::set_effects(
@@ -1363,7 +1347,7 @@ impl PanelView {
                 }
                 let icon_box = Rect::new(tr.x + (tr.w - 40.0) / 2.0, tr.y + 8.0, 40.0, 40.0);
                 let mut drew_icon = false;
-                if let Some(url) = crate::bar::get_cached_icon(state, &app.path) {
+                if let Some(url) = crate::bar::get_icon_nonblocking(state, &app.path) {
                     if let Some(bmp) = self.surface.get_or_load_data_url(&format!("sico:{}", app.path), &url) {
                         p.draw_bitmap_rounded(&bmp, icon_box, 9.0);
                         drew_icon = true;
@@ -1385,23 +1369,21 @@ impl PanelView {
             mark.draw(p, Rect::new(21.0, h - 30.0, 20.0, 14.0), accent, false, false);
             p.draw_text(&cfg.user_name, Rect::new(50.0, h - 33.0, 160.0, 20.0), 12.0, 500, Color::WHITE, Align::Left, false);
 
-            let power_btns = [("pw:lock", "Lock"), ("pw:sleep", "Sleep"), ("pw:restart", "Restart"), ("pw:shutdown", "Shut down")];
-            let mut px = w - 20.0 - 4.0 * 30.0;
-            for (pid, tip) in power_btns {
-                let pr = Rect::new(px, h - 37.0, 28.0, 28.0);
-                let hov = self.hover_id.as_deref() == Some(pid);
-                if hov {
-                    p.fill_circle(pr.x + 14.0, pr.y + 14.0, 13.0, Color::rgba(255, 255, 255, 0.12));
+            let footer_btns = [("pw:lock", "Lock"), ("open:settings", "Settings")];
+            let mut px = w - 20.0 - (70.0 + 82.0 + 8.0);
+            for (fid, flbl) in footer_btns {
+                let bw = if fid == "open:settings" { 82.0 } else { 70.0 };
+                let pr = Rect::new(px, h - 35.0, bw, 24.0);
+                let hov = self.hover_id.as_deref() == Some(fid);
+                p.fill_rounded(pr, 8.0, if hov { Color::rgba(255, 255, 255, 0.14) } else { Color::rgba(255, 255, 255, 0.06) });
+                if fid == "pw:lock" {
+                    p.icon_lock(pr.x + 15.0, pr.y + 12.0, 12.0, Color::INK2);
+                } else {
+                    p.icon_gear(pr.x + 15.0, pr.y + 12.0, 12.0, Color::INK2);
                 }
-                let ic = if pid == "pw:shutdown" && hov { Color::ROSE } else { Color::INK2 };
-                match pid {
-                    "pw:lock" => p.icon_lock(pr.x + 14.0, pr.y + 14.0, 14.0, ic),
-                    "pw:sleep" => p.icon_moon(pr.x + 14.0, pr.y + 14.0, 14.0, ic),
-                    "pw:restart" => p.icon_restart(pr.x + 14.0, pr.y + 14.0, 14.0, ic),
-                    _ => p.icon_power(pr.x + 14.0, pr.y + 14.0, 14.0, ic),
-                }
-                self.hits.push(HitRegion { rect: pr, id: pid.into(), tooltip: Some(tip.into()) });
-                px += 30.0;
+                p.draw_text(flbl, Rect::new(pr.x + 24.0, pr.y, pr.w - 28.0, pr.h), 10.5, 500, Color::WHITE, Align::Center, false);
+                self.hits.push(HitRegion { rect: pr, id: fid.into(), tooltip: None });
+                px += bw + 8.0;
             }
             return;
         }
@@ -1432,7 +1414,7 @@ impl PanelView {
                 let ir = Rect::new(r.x + 10.0, r.y + 7.0, 30.0, 30.0);
                 let mut drew = false;
                 if res.kind == "app" {
-                    if let Some(url) = crate::bar::get_cached_icon(state, &res.payload) {
+                    if let Some(url) = crate::bar::get_icon_nonblocking(state, &res.payload) {
                         if let Some(bmp) = self.surface.get_or_load_data_url(&format!("sico:{}", res.payload), &url) {
                             p.draw_bitmap_rounded(&bmp, ir, 7.0);
                             drew = true;
