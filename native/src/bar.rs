@@ -400,7 +400,7 @@ impl BarView {
                         let r = Rect::new(lx, pill_y, total, pill_h);
                         p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));
                         p.draw_text(&txt, r, 11.5, 500, Color::WHITE, Align::Center, false);
-                        self.hits.push(HitRegion { rect: r, id: "p:home".into(), tooltip: Some("Weather".into()) });
+                        self.hits.push(HitRegion { rect: r, id: "p:weather".into(), tooltip: Some("Weather forecast & AQI".into()) });
                         total
                     }
                     other => {
@@ -577,6 +577,143 @@ impl BarView {
                         p.glass_pill(r, base, accent, accent2, false);
                         p.draw_text(&txt, r, 11.5, 500, Color::WHITE, Align::Center, false);
                         self.hits.push(HitRegion { rect: r, id: "p:calendar".into(), tooltip: Some("World clocks".into()) });
+                        total
+                    }
+                    "stopwatch" => {
+                        let (run, el) = {
+                            let d = state.data.lock().unwrap();
+                            (d.widgets_ui.sw_running, d.widgets_ui.sw_elapsed)
+                        };
+                        let txt = if el > 0.0 || run {
+                            crate::widgets_ui::format_stopwatch(el)
+                        } else {
+                            "⏱".into()
+                        };
+                        let tw = p.gfx.measure_text(&txt, 11.5, 600);
+                        let total = (tw + 22.0).max(36.0);
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:stopwatch"));
+                        p.draw_text(&txt, r, 11.5, 600, if run { accent } else { Color::WHITE }, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:stopwatch".into(), tooltip: Some("Stopwatch".into()) });
+                        total
+                    }
+                    "pomodoro" => {
+                        let (run, rem) = {
+                            let d = state.data.lock().unwrap();
+                            (d.widgets_ui.pomo_running, d.widgets_ui.pomo_remaining)
+                        };
+                        let txt = if run {
+                            format!("🍅 {}", crate::widgets_ui::format_mmss(rem))
+                        } else {
+                            "🍅 25".into()
+                        };
+                        let tw = p.gfx.measure_text(&txt, 11.5, 600);
+                        let total = (tw + 22.0).max(46.0);
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:pomodoro"));
+                        p.draw_text(&txt, r, 11.5, 600, if run { accent } else { Color::WHITE }, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:pomodoro".into(), tooltip: Some("Pomodoro".into()) });
+                        total
+                    }
+                    "countdown" => {
+                        let txt = {
+                            let d = state.data.lock().unwrap();
+                            d.widgets_ui.countdowns.first().map(|c| {
+                                let days = crate::widgets_ui::format_countdown_days(&c.date);
+                                format!("{} {}d", c.label.chars().take(10).collect::<String>(), days)
+                            }).unwrap_or_else(|| "Countdown".into())
+                        };
+                        let tw = p.gfx.measure_text(&txt, 11.5, 500);
+                        let total = tw + 22.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:countdown"));
+                        p.draw_text(&txt, r, 11.5, 500, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:countdown".into(), tooltip: Some("Countdowns".into()) });
+                        total
+                    }
+                    "todos" => {
+                        let open = state.db.list_todos().map(|v| v.iter().filter(|t| !t.done).count()).unwrap_or(0);
+                        let txt = format!("✓ {open}");
+                        let total = 54.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:todos"));
+                        p.draw_text(&txt, r, 11.5, 600, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:todos".into(), tooltip: Some("To-dos".into()) });
+                        total
+                    }
+                    "notes" => {
+                        let total = 36.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:notes"));
+                        p.draw_text("✎", r, 13.5, 600, Color::INK2, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:notes".into(), tooltip: Some("Quick Notes".into()) });
+                        total
+                    }
+                    "recycle" => {
+                        let items = state.data.lock().unwrap().widgets_ui.recycle.items;
+                        let txt = format!("🗑 {items}");
+                        let total = 54.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:recycle"));
+                        p.draw_text(&txt, r, 11.5, 500, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:recycle".into(), tooltip: Some("Recycle Bin".into()) });
+                        total
+                    }
+                    "devices" => {
+                        let pct = state.data.lock().unwrap().bt_devices.iter().find_map(|b| b.battery_left.or(b.battery_right).or(b.battery_case));
+                        let txt = pct.map(|p| format!("🎧 {p}%")).unwrap_or_else(|| "🎧".into());
+                        let total = if pct.is_some() { 64.0 } else { 36.0 };
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:devices"));
+                        p.draw_text(&txt, r, 11.5, 600, Color::WHITE, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:devices".into(), tooltip: Some("Device batteries".into()) });
+                        total
+                    }
+                    "units" => {
+                        let total = 36.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:units"));
+                        p.draw_text("⇄", r, 13.5, 600, Color::INK2, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:units".into(), tooltip: Some("Unit converter".into()) });
+                        total
+                    }
+                    "currency" => {
+                        let total = 36.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:currency"));
+                        p.draw_text("$", r, 13.5, 600, Color::INK2, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:currency".into(), tooltip: Some("Currency converter".into()) });
+                        total
+                    }
+                    "picker" => {
+                        let total = 36.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:picker"));
+                        p.draw_text("◉", r, 13.5, 600, accent, Align::Center, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:picker".into(), tooltip: Some("Colour picker".into()) });
+                        total
+                    }
+                    "progress" => {
+                        let secs = now.hour() as f32 * 3600.0 + now.minute() as f32 * 60.0;
+                        let pct = (secs / 86400.0 * 100.0).round() as u32;
+                        let txt = format!("{pct}%");
+                        let total = 56.0;
+                        rx -= total;
+                        let r = Rect::new(rx, pill_y, total, pill_h);
+                        p.glass_pill(r, base, accent, accent2, self.hover_id.as_deref() == Some("p:progress"));
+                        p.arc_ring(r.x + 14.0, pill_y + pill_h / 2.0, 5.0, pct as f32, 2.0, Color::rgba(255, 255, 255, 0.14), accent);
+                        p.draw_text(&txt, Rect::new(r.x + 22.0, pill_y, 30.0, pill_h), 11.0, 600, Color::WHITE, Align::Left, false);
+                        self.hits.push(HitRegion { rect: r, id: "p:progress".into(), tooltip: Some("Day / Month / Year progress".into()) });
                         total
                     }
                     _ => {
@@ -853,6 +990,18 @@ pub fn id_to_panel(id: &str) -> Option<PanelKind> {
         "p:wallpaper" => Some(PanelKind::Wallpaper),
         "p:calendar" => Some(PanelKind::Calendar),
         "p:alerts" => Some(PanelKind::Alerts),
+        "p:stopwatch" => Some(PanelKind::Stopwatch),
+        "p:pomodoro" => Some(PanelKind::Pomodoro),
+        "p:countdown" => Some(PanelKind::Countdown),
+        "p:todos" => Some(PanelKind::Todos),
+        "p:notes" => Some(PanelKind::Notes),
+        "p:recycle" => Some(PanelKind::RecycleBin),
+        "p:devices" => Some(PanelKind::DeviceBatteries),
+        "p:weather" => Some(PanelKind::Weather),
+        "p:units" => Some(PanelKind::Units),
+        "p:currency" => Some(PanelKind::Currency),
+        "p:picker" => Some(PanelKind::ColorPicker),
+        "p:progress" => Some(PanelKind::Progress),
         "w:ai_usage" | "w:ai" => Some(PanelKind::AiUsage),
         "w:cpu" => Some(PanelKind::Cpu),
         "w:gpu" => Some(PanelKind::Gpu),

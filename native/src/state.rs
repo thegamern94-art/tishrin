@@ -55,6 +55,19 @@ pub enum PanelKind {
     Calendar,
     Alerts,
     AudioOutputs,
+    // Interactive Everyday Widgets Pack (1:1 Oriel parity, zero 2FA)
+    Stopwatch,
+    Pomodoro,
+    Countdown,
+    Todos,
+    Notes,
+    RecycleBin,
+    DeviceBatteries,
+    Weather,
+    Units,
+    Currency,
+    ColorPicker,
+    Progress,
 }
 
 pub struct SharedData {
@@ -87,6 +100,7 @@ pub struct SharedData {
     pub bt_devices: Vec<BluetoothDevice>,
     pub update_status: crate::updater::UpdateStatus,
     pub files_status: crate::files_mgr::FilesStatus,
+    pub widgets_ui: crate::widgets_ui::WidgetsUiState,
     pub bar_hwnd: isize,
     pub panel_hwnd: isize,
     pub switcher_hwnd: isize,
@@ -145,6 +159,7 @@ impl AppState {
                 } else {
                     crate::files_mgr::FilesStatus::Idle
                 },
+                widgets_ui: crate::widgets_ui::WidgetsUiState::new(),
                 bar_hwnd: 0,
                 panel_hwnd: 0,
                 switcher_hwnd: 0,
@@ -175,6 +190,45 @@ impl AppState {
         let cfg = self.data.lock().unwrap().config.clone();
         let _ = save_config(&cfg);
         self.notify_redraw();
+    }
+
+    pub fn refresh_currency(self: &Arc<Self>) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            {
+                let mut d = st.data.lock().unwrap();
+                if d.widgets_ui.cur_loading {
+                    return;
+                }
+                d.widgets_ui.cur_loading = true;
+            }
+            let res = crate::widgets_ui::fetch_currency_rates("USD").await;
+            {
+                let mut d = st.data.lock().unwrap();
+                d.widgets_ui.cur_loading = false;
+                if let Ok(rates) = res {
+                    d.widgets_ui.cur_rates = Some(rates);
+                }
+            }
+            st.notify_redraw();
+        });
+    }
+
+    pub fn refresh_ping_ip(self: &Arc<Self>) {
+        let st = self.clone();
+        self.rt.spawn(async move {
+            let ip = crate::widgets_ui::get_local_ip();
+            let ping = tokio::task::spawn_blocking(crate::widgets_ui::measure_ping_ms)
+                .await
+                .ok()
+                .flatten();
+            {
+                let mut d = st.data.lock().unwrap();
+                d.widgets_ui.local_ip = ip;
+                d.widgets_ui.ping_ms = ping;
+            }
+            st.notify_redraw();
+        });
     }
 
     pub fn spawn_background(self: &Arc<Self>) {

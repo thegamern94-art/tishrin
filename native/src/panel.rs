@@ -99,6 +99,18 @@ impl PanelView {
             PanelKind::Settings => (560, 548),
             PanelKind::Calendar => (380, 380),
             PanelKind::Alerts => (380, 380),
+            PanelKind::Stopwatch => (368, 396),
+            PanelKind::Pomodoro => (380, 318),
+            PanelKind::Countdown => (380, 412),
+            PanelKind::Todos => (392, 420),
+            PanelKind::Notes => (392, 412),
+            PanelKind::RecycleBin => (320, 186),
+            PanelKind::DeviceBatteries => (376, 360),
+            PanelKind::Weather => (410, 444),
+            PanelKind::Units => (372, 344),
+            PanelKind::Currency => (372, 348),
+            PanelKind::ColorPicker => (360, 274),
+            PanelKind::Progress => (380, 290),
         }
     }
 
@@ -126,6 +138,21 @@ impl PanelView {
             } else {
                 state.load_wallpaper_history();
             }
+        }
+        if kind == PanelKind::RecycleBin {
+            state.data.lock().unwrap().widgets_ui.recycle = crate::widgets_ui::query_recycle_bin();
+        }
+        if kind == PanelKind::Currency {
+            let need = state.data.lock().unwrap().widgets_ui.cur_rates.is_none();
+            if need {
+                state.refresh_currency();
+            }
+        }
+        if kind == PanelKind::Progress {
+            state.refresh_ping_ip();
+        }
+        if kind == PanelKind::ColorPicker {
+            state.data.lock().unwrap().widgets_ui.picker_live = true;
         }
     }
 
@@ -236,6 +263,52 @@ impl PanelView {
                 PanelKind::Settings => self.draw_settings(&mut p, state, pw as f32, ph as f32, accent),
                 PanelKind::Calendar => self.draw_calendar(&mut p, state, pw as f32, ph as f32, accent),
                 PanelKind::Alerts => self.draw_alerts(&mut p, state, pw as f32, ph as f32),
+                PanelKind::Stopwatch => {
+                    let ws = snapshot_ws(state);
+                    crate::widgets_ui::draw_stopwatch(&mut p, &ws, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::Pomodoro => {
+                    let ws = snapshot_ws(state);
+                    crate::widgets_ui::draw_pomodoro(&mut p, &ws, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::Countdown => {
+                    let ws = snapshot_ws(state);
+                    crate::widgets_ui::draw_countdown(&mut p, &ws, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::Todos => {
+                    let ws = snapshot_ws(state);
+                    crate::widgets_ui::draw_todos(&mut p, &ws, state, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::Notes => {
+                    let ws = snapshot_ws(state);
+                    crate::widgets_ui::draw_notes(&mut p, &ws, state, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::RecycleBin => {
+                    let ws = snapshot_ws(state);
+                    crate::widgets_ui::draw_recycle_bin(&mut p, &ws, pw as f32, ph as f32, &mut self.hits);
+                }
+                PanelKind::DeviceBatteries => {
+                    crate::widgets_ui::draw_device_batteries(&mut p, state, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::Weather => {
+                    crate::widgets_ui::draw_weather_full(&mut p, state, pw as f32, ph as f32, accent);
+                }
+                PanelKind::Units => {
+                    let ws = snapshot_ws(state);
+                    crate::widgets_ui::draw_units(&mut p, &ws, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::Currency => {
+                    let ws = snapshot_ws(state);
+                    crate::widgets_ui::draw_currency(&mut p, &ws, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::ColorPicker => {
+                    let ws = snapshot_ws(state);
+                    crate::widgets_ui::draw_color_picker(&mut p, &ws, pw as f32, ph as f32, accent, &mut self.hits);
+                }
+                PanelKind::Progress => {
+                    let ws = snapshot_ws(state);
+                    crate::widgets_ui::draw_progress(&mut p, &ws, state, pw as f32, ph as f32, accent);
+                }
                 PanelKind::None => {}
             }
         }
@@ -1213,30 +1286,61 @@ impl PanelView {
                     ("net", "Network", "left"),
                     ("disk", "Storage", "left"),
                     ("temp", "Temperature", "left"),
+                    ("weather", "Weather 7d/AQI", "left"),
                     ("ai_usage", "AI Usage", "right"),
                     ("wallpaper", "Wallpaper", "right"),
                     ("desktop", "Show desktop", "right"),
                     ("osk", "Touch Keyboard", "right"),
                     ("keyboard", "Language", "right"),
                     ("clocks", "World clock", "right"),
+                    ("stopwatch", "Stopwatch", "right"),
+                    ("pomodoro", "Pomodoro", "right"),
+                    ("countdown", "Countdowns", "right"),
+                    ("todos", "To-dos", "right"),
+                    ("notes", "Notes", "right"),
+                    ("recycle", "Recycle Bin", "right"),
+                    ("devices", "Device batteries", "right"),
+                    ("units", "Unit converter", "right"),
+                    ("currency", "Currency", "right"),
+                    ("picker", "Colour picker", "right"),
+                    ("progress", "Day/Year progress", "right"),
                 ];
+                let rows = ((items.len() + 1) / 2) as f32;
+                let view_h = h - cy - 18.0;
+                let total_h = rows * 48.0;
+                let max_scroll = (total_h - view_h).max(0.0);
+                let scroll = {
+                    let mut d = state.data.lock().unwrap();
+                    d.widgets_ui.widgets_max_scroll = max_scroll;
+                    d.widgets_ui.widgets_scroll = d.widgets_ui.widgets_scroll.clamp(0.0, max_scroll);
+                    d.widgets_ui.widgets_scroll
+                };
+                let clip_r = Rect::new(14.0, cy, w - 28.0, view_h);
+                p.push_clip(clip_r);
                 let cw = (w - 46.0) / 2.0;
                 for (i, (id, lbl, side)) in items.iter().enumerate() {
                     let col = (i % 2) as f32;
                     let row = (i / 2) as f32;
+                    let ry = cy + row * 48.0 - scroll;
+                    if ry + 42.0 < cy || ry > cy + view_h {
+                        continue;
+                    }
                     let pinned = if *side == "left" {
                         cfg.left_widgets.iter().any(|x| x == id || (*id == "disk" && x == "storage"))
                     } else {
                         cfg.right_widgets.iter().any(|x| x == id || (*id == "clocks" && x == "world_clock"))
                     };
-                    let r = Rect::new(18.0 + col * (cw + 10.0), cy + row * 50.0, cw, 42.0);
+                    let r = Rect::new(18.0 + col * (cw + 10.0), ry, cw, 40.0);
                     p.fill_rounded(r, 12.0, Color::CARD);
-                    p.draw_text(lbl, Rect::new(r.x + 12.0, r.y, cw - 88.0, r.h), 12.0, 500, Color::WHITE, Align::Left, false);
-                    let pr = Rect::new(r.x + r.w - 72.0, r.y + 9.0, 62.0, 24.0);
+                    p.draw_text(lbl, Rect::new(r.x + 12.0, r.y, cw - 88.0, r.h), 11.5, 500, Color::WHITE, Align::Left, false);
+                    let pr = Rect::new(r.x + r.w - 70.0, r.y + 8.0, 60.0, 24.0);
                     p.fill_rounded(pr, 12.0, if pinned { accent } else { Color::rgba(255, 255, 255, 0.1) });
                     p.draw_text(if pinned { "Pinned" } else { "Pin" }, pr, 10.5, 600, if pinned { Color::rgb(17, 18, 22) } else { Color::WHITE }, Align::Center, false);
-                    self.hits.push(HitRegion { rect: pr, id: format!("pin:{side}:{id}"), tooltip: None });
+                    if ry >= cy - 4.0 && ry + 40.0 <= cy + view_h + 4.0 {
+                        self.hits.push(HitRegion { rect: pr, id: format!("pin:{side}:{id}"), tooltip: None });
+                    }
                 }
+                p.pop_clip();
             }
             _ => {
                 let upd = state.data.lock().unwrap().update_status.clone();
@@ -1395,6 +1499,132 @@ impl PanelView {
             "open:search" => self.open(PanelKind::Search, self.anchor_cx, state),
             "open:wallpaper" => self.open(PanelKind::Wallpaper, self.anchor_cx, state),
             "open:quick" => self.open(PanelKind::QuickControls, self.anchor_cx, state),
+            "open:bt_settings" => {
+                let _ = win32::tray::launch_target("ms-settings:bluetooth");
+                return true;
+            }
+            "sw:toggle" => {
+                state.data.lock().unwrap().widgets_ui.sw_running ^= true;
+            }
+            "sw:lap" => {
+                let mut d = state.data.lock().unwrap();
+                let el = d.widgets_ui.sw_elapsed;
+                if el > 0.0 {
+                    d.widgets_ui.sw_laps.push(el);
+                }
+            }
+            "sw:reset" => {
+                let mut d = state.data.lock().unwrap();
+                d.widgets_ui.sw_running = false;
+                d.widgets_ui.sw_elapsed = 0.0;
+                d.widgets_ui.sw_laps.clear();
+            }
+            "pomo:toggle" => {
+                state.data.lock().unwrap().widgets_ui.pomo_running ^= true;
+            }
+            "pomo:skip" => {
+                let mut d = state.data.lock().unwrap();
+                let ws = &mut d.widgets_ui;
+                if !ws.pomo_in_break {
+                    ws.pomo_in_break = true;
+                    let long = ws.pomo_round % 4 == 0;
+                    ws.pomo_remaining = (if long { ws.pomo_break_mins * 3 } else { ws.pomo_break_mins } * 60) as f64;
+                } else {
+                    ws.pomo_in_break = false;
+                    ws.pomo_round += 1;
+                    ws.pomo_remaining = (ws.pomo_work_mins * 60) as f64;
+                }
+            }
+            "pomo:reset" => {
+                let mut d = state.data.lock().unwrap();
+                let ws = &mut d.widgets_ui;
+                ws.pomo_running = false;
+                ws.pomo_in_break = false;
+                ws.pomo_round = 1;
+                ws.pomo_remaining = (ws.pomo_work_mins * 60) as f64;
+            }
+            s if s.starts_with("pomo:preset:") => {
+                let parts: Vec<&str> = s.split(':').collect();
+                if parts.len() == 4 {
+                    if let (Ok(wk), Ok(br)) = (parts[2].parse::<u64>(), parts[3].parse::<u64>()) {
+                        let mut d = state.data.lock().unwrap();
+                        let ws = &mut d.widgets_ui;
+                        ws.pomo_work_mins = wk;
+                        ws.pomo_break_mins = br;
+                        ws.pomo_running = false;
+                        ws.pomo_in_break = false;
+                        ws.pomo_remaining = (wk * 60) as f64;
+                    }
+                }
+            }
+            s if s.starts_with("cd:del:") => {
+                let id = &s[7..];
+                let mut d = state.data.lock().unwrap();
+                d.widgets_ui.countdowns.retain(|c| c.id != id);
+                crate::widgets_ui::save_countdowns(&d.widgets_ui.countdowns);
+            }
+            s if s.starts_with("todo:tog:") => {
+                let _ = state.db.toggle_todo(&s[9..]);
+            }
+            s if s.starts_with("todo:del:") => {
+                let _ = state.db.delete_todo(&s[9..]);
+            }
+            s if s.starts_with("note:copy:") => {
+                let nid = &s[10..];
+                if let Ok(list) = state.db.list_notes() {
+                    if let Some(n) = list.into_iter().find(|n| n.id == nid) {
+                        if let Ok(mut cb) = arboard::Clipboard::new() {
+                            let _ = cb.set_text(n.text);
+                        }
+                    }
+                }
+            }
+            s if s.starts_with("note:del:") => {
+                let _ = state.db.delete_note(&s[9..]);
+            }
+            "rb:open" => {
+                let _ = std::process::Command::new("explorer.exe").arg("shell:RecycleBinFolder").spawn();
+                return true;
+            }
+            "rb:empty" => {
+                crate::widgets_ui::empty_recycle_bin();
+                state.data.lock().unwrap().widgets_ui.recycle = crate::widgets_ui::query_recycle_bin();
+            }
+            s if s.starts_with("unit:cat:") => {
+                if let Ok(idx) = s[9..].parse::<usize>() {
+                    state.data.lock().unwrap().widgets_ui.unit_cat = idx;
+                }
+            }
+            s if s.starts_with("cur:from:") => {
+                if let Ok(idx) = s[9..].parse::<usize>() {
+                    state.data.lock().unwrap().widgets_ui.cur_from = idx;
+                }
+            }
+            "pick:toggle" => {
+                let mut d = state.data.lock().unwrap();
+                let ws = &mut d.widgets_ui;
+                if ws.picker_live {
+                    ws.picker_live = false;
+                    let (r, g, b) = ws.picker_rgb;
+                    ws.picker_history.push((r, g, b));
+                    if let Ok(mut cb) = arboard::Clipboard::new() {
+                        let _ = cb.set_text(format!("#{r:02X}{g:02X}{b:02X}"));
+                    }
+                } else {
+                    ws.picker_live = true;
+                }
+            }
+            "pick:copy" => {
+                let (r, g, b) = state.data.lock().unwrap().widgets_ui.picker_rgb;
+                if let Ok(mut cb) = arboard::Clipboard::new() {
+                    let _ = cb.set_text(format!("#{r:02X}{g:02X}{b:02X}"));
+                }
+            }
+            s if s.starts_with("pick:hex:") => {
+                if let Ok(mut cb) = arboard::Clipboard::new() {
+                    let _ = cb.set_text(&s[9..]);
+                }
+            }
             "med:toggle" => {
                 let _ = media::smtc::media_control("toggle");
             }
@@ -1730,4 +1960,8 @@ impl PanelView {
             }
         }
     }
+}
+
+fn snapshot_ws(state: &Arc<AppState>) -> crate::widgets_ui::WidgetsUiState {
+    state.data.lock().unwrap().widgets_ui.clone()
 }

@@ -74,6 +74,7 @@ mod panel;
 mod state;
 mod switcher;
 mod updater;
+mod widgets_ui;
 
 use bar::{handle_direct_bar_action, id_to_panel, BarView, BAR_HEIGHT};
 use bt_popup::{BtPopupView, BT_POPUP_H, BT_POPUP_W};
@@ -738,6 +739,11 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     // Smooth zero-redraw entrance fade + slide for open panel
                     let _ = h.panel.step_anim(h.panel_hwnd, dt);
 
+                    // Live tick Stopwatch / Pomodoro / Colour Picker
+                    if h.state.data.lock().unwrap().widgets_ui.tick(dt, &h.panel.kind) {
+                        need_panel_redraw = true;
+                    }
+
                     // AirPods / Soundcore R60i NC floating connection popup card
                     let pending_bt = h.state.data.lock().unwrap().pending_bt_popup.take();
                     if let Some(dev) = pending_bt {
@@ -940,6 +946,14 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                         if tab == 0 && h.panel.wp_max_scroll > 0.0 && next >= h.panel.wp_max_scroll - 160.0 {
                             load_more_state = Some(h.state.clone());
                         }
+                    } else if h.panel.kind == PanelKind::Settings && h.panel.settings_tab == 2 {
+                        let mut d = h.state.data.lock().unwrap();
+                        let next = (d.widgets_ui.widgets_scroll - delta * 0.55)
+                            .clamp(0.0, d.widgets_ui.widgets_max_scroll);
+                        if (next - d.widgets_ui.widgets_scroll).abs() > 0.5 {
+                            d.widgets_ui.widgets_scroll = next;
+                            scrolled = true;
+                        }
                     }
                 }
             });
@@ -986,6 +1000,53 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
                                 should_close = true;
                             }
                         }
+                    } else {
+                        let mut d = h.state.data.lock().unwrap();
+                        match h.panel.kind {
+                            PanelKind::Countdown => {
+                                if vk == VK_BACK.0 { d.widgets_ui.cd_input.pop(); }
+                                else if vk == VK_RETURN.0 {
+                                    if let Some(entry) = widgets_ui::parse_countdown_input(&d.widgets_ui.cd_input) {
+                                        d.widgets_ui.countdowns.insert(0, entry);
+                                        widgets_ui::save_countdowns(&d.widgets_ui.countdowns);
+                                        d.widgets_ui.cd_input.clear();
+                                    }
+                                }
+                            }
+                            PanelKind::Todos => {
+                                if vk == VK_BACK.0 { d.widgets_ui.todo_input.pop(); }
+                                else if vk == VK_RETURN.0 && !d.widgets_ui.todo_input.trim().is_empty() {
+                                    let txt = d.widgets_ui.todo_input.trim().to_string();
+                                    let _ = h.state.db.add_todo(&txt);
+                                    d.widgets_ui.todo_input.clear();
+                                }
+                            }
+                            PanelKind::Notes => {
+                                if vk == VK_BACK.0 { d.widgets_ui.note_input.pop(); }
+                                else if vk == VK_RETURN.0 && !d.widgets_ui.note_input.trim().is_empty() {
+                                    let txt = d.widgets_ui.note_input.trim().to_string();
+                                    let _ = h.state.db.save_note(None, &txt);
+                                    d.widgets_ui.note_input.clear();
+                                }
+                            }
+                            PanelKind::Units => {
+                                if vk == VK_BACK.0 { d.widgets_ui.unit_input.pop(); }
+                            }
+                            PanelKind::Currency => {
+                                if vk == VK_BACK.0 { d.widgets_ui.cur_amount.pop(); }
+                            }
+                            PanelKind::ColorPicker => {
+                                if vk == VK_RETURN.0 {
+                                    let (r, g, b) = d.widgets_ui.picker_rgb;
+                                    d.widgets_ui.picker_live = false;
+                                    d.widgets_ui.picker_history.push((r, g, b));
+                                    if let Ok(mut cb) = arboard::Clipboard::new() {
+                                        let _ = cb.set_text(format!("#{r:02X}{g:02X}{b:02X}"));
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                 }
             });
@@ -1000,11 +1061,29 @@ unsafe extern "system" fn panel_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             let ch = char::from_u32(wparam.0 as u32);
             HOST.with(|cell| {
                 if let Some(h) = cell.borrow_mut().as_mut() {
-                    if h.panel.kind == PanelKind::Search {
-                        if let Some(c) = ch {
-                            if !c.is_control() {
-                                h.panel.search_query.push(c);
-                                h.panel.search_selected = 0;
+                    if let Some(c) = ch {
+                        if !c.is_control() {
+                            match h.panel.kind {
+                                PanelKind::Search => {
+                                    h.panel.search_query.push(c);
+                                    h.panel.search_selected = 0;
+                                }
+                                PanelKind::Countdown => {
+                                    h.state.data.lock().unwrap().widgets_ui.cd_input.push(c);
+                                }
+                                PanelKind::Todos => {
+                                    h.state.data.lock().unwrap().widgets_ui.todo_input.push(c);
+                                }
+                                PanelKind::Notes => {
+                                    h.state.data.lock().unwrap().widgets_ui.note_input.push(c);
+                                }
+                                PanelKind::Units if c.is_ascii_digit() || c == '.' || c == '-' => {
+                                    h.state.data.lock().unwrap().widgets_ui.unit_input.push(c);
+                                }
+                                PanelKind::Currency if c.is_ascii_digit() || c == '.' => {
+                                    h.state.data.lock().unwrap().widgets_ui.cur_amount.push(c);
+                                }
+                                _ => {}
                             }
                         }
                     }
