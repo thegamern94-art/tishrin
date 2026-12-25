@@ -102,7 +102,19 @@ impl PanelView {
             }
             PanelKind::AudioOutputs => (372, 320),
             PanelKind::Home => (412, 520),
-            PanelKind::Search => (520, 440),
+            PanelKind::Search => {
+                if self.search_query.trim().is_empty() {
+                    (520, 214)
+                } else {
+                    let results = search::engine::run_search(&self.search_query, &d.installed_apps);
+                    let shown = results.iter().take(7).collect::<Vec<_>>();
+                    let rows_h: i32 = shown
+                        .iter()
+                        .map(|r| if r.kind == "math" { 62 } else { 48 })
+                        .sum();
+                    (520, (104 + rows_h).clamp(164, 496))
+                }
+            }
             PanelKind::Wallpaper => (560, 430),
             PanelKind::Settings => (560, 548),
             PanelKind::Calendar => (544, 412),
@@ -1195,42 +1207,166 @@ impl PanelView {
         self.hits.push(HitRegion { rect: rr, id: "open:settings".into(), tooltip: None });
     }
 
-    fn draw_search(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, _h: f32, accent: Color) {
-        let apps = state.data.lock().unwrap().installed_apps.clone();
-        // Search input box
-        let ib = Rect::new(16.0, 16.0, w - 32.0, 44.0);
-        p.fill_rounded(ib, 14.0, Color::rgba(255, 255, 255, 0.08));
-        p.stroke_rounded(ib, 14.0, accent.with_alpha(0.45), 1.0);
-        p.icon_search(ib.x + 20.0, ib.y + 22.0, 16.0, Color::INK2);
+    fn draw_search(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32, accent: Color) {
+        let (apps, pins, cfg) = {
+            let d = state.data.lock().unwrap();
+            (d.installed_apps.clone(), d.pinned_apps.clone(), d.config.clone())
+        };
+
+        // Deep rich smoked OLED glass wash so Start Search never looks pale/washed out
+        p.fill_rounded(Rect::new(0.0, 0.0, w, h), 20.0, Color::rgba(6, 7, 10, 0.68));
+        p.stroke_rounded(Rect::new(0.5, 0.5, w - 1.0, h - 1.0), 20.0, Color::rgba(255, 255, 255, 0.14), 1.0);
+
+        // Top search bar (Oriel 00:19.333: crisp borderless bar + esc keycap)
+        p.icon_search(28.0, 29.0, 16.0, if self.search_query.is_empty() { Color::INK2 } else { accent });
+        let esc_r = Rect::new(w - 50.0, 18.0, 34.0, 22.0);
+        p.fill_rounded(esc_r, 6.0, if self.hover_id.as_deref() == Some("sr:close") { Color::CARD_HOVER } else { Color::rgba(255, 255, 255, 0.08) });
+        p.stroke_rounded(esc_r, 6.0, Color::rgba(255, 255, 255, 0.12), 1.0);
+        p.draw_text("esc", esc_r, 10.0, 500, Color::INK2, Align::Center, false);
+        self.hits.push(HitRegion { rect: esc_r, id: "sr:close".into(), tooltip: Some("Close".into()) });
+
         let disp = if self.search_query.is_empty() {
-            "Search apps, sums like 18% of 240, or timer 10 min…"
+            "Search apps, files, sums, and commands"
         } else {
             &self.search_query
         };
-        p.draw_text(
-            disp,
-            Rect::new(ib.x + 42.0, ib.y, ib.w - 56.0, ib.h),
-            13.5,
-            400,
-            if self.search_query.is_empty() { Color::INK3 } else { Color::WHITE },
-            Align::Left,
-            false,
-        );
+        let q_col = if self.search_query.is_empty() { Color::INK3 } else { Color::WHITE };
+        p.draw_text(disp, Rect::new(48.0, 8.0, w - 110.0, 42.0), 15.0, 500, q_col, Align::Left, false);
 
-        let results = search::engine::run_search(&self.search_query, &apps);
-        let count = results.len().min(8);
-        for (i, res) in results.iter().take(count).enumerate() {
-            let r = Rect::new(16.0, 74.0 + i as f32 * 44.0, w - 32.0, 38.0);
-            let sel = i == self.search_selected;
-            p.fill_rounded(r, 11.0, if sel { accent.with_alpha(0.24) } else { Color::CARD });
-            p.draw_text(&res.title, Rect::new(r.x + 14.0, r.y, r.w - 130.0, r.h), 12.5, 500, Color::WHITE, Align::Left, false);
-            p.draw_text(&res.subtitle, Rect::new(r.x + r.w - 118.0, r.y, 104.0, r.h), 10.5, 400, Color::INK3, Align::Right, false);
-            self.hits.push(HitRegion {
-                rect: r,
-                id: format!("sr:{}:{}", res.kind, res.payload),
-                tooltip: None,
-            });
+        // Subtle live caret right after typed query
+        if !self.search_query.is_empty() {
+            let tw = p.gfx.measure_text(&self.search_query, 15.0, 500);
+            let blink = (chrono::Utc::now().timestamp_millis() / 520) % 2 == 0;
+            if blink {
+                p.fill_rounded(Rect::new((48.0 + tw + 2.0).min(w - 60.0), 19.0, 1.8, 20.0), 1.0, accent);
+            }
         }
+
+        p.line(16.0, 56.0, w - 16.0, 56.0, Color::rgba(255, 255, 255, 0.08), 1.0);
+
+        if self.search_query.trim().is_empty() {
+            // Empty state: Oriel 00:19.333 — Pinned real-icon apps grid + User/Power footer
+            p.draw_text("Pinned", Rect::new(20.0, 66.0, 120.0, 16.0), 10.5, 500, Color::INK3, Align::Left, false);
+            p.draw_text("Type math or apps…", Rect::new(w - 160.0, 66.0, 140.0, 16.0), 10.5, 400, Color::INK3, Align::Right, false);
+
+            let shown_pins: Vec<_> = pins.iter().take(5).collect();
+            let slot_w = (w - 36.0) / 5.0;
+            for (i, app) in shown_pins.iter().enumerate() {
+                let tx = 18.0 + i as f32 * slot_w;
+                let tr = Rect::new(tx + 4.0, 86.0, slot_w - 8.0, 74.0);
+                let hit_id = format!("sr:app:{}", app.path);
+                let hov = self.hover_id.as_deref() == Some(hit_id.as_str());
+                if hov {
+                    p.fill_rounded(tr, 12.0, Color::rgba(255, 255, 255, 0.09));
+                    p.stroke_rounded(tr, 12.0, Color::rgba(255, 255, 255, 0.14), 1.0);
+                }
+                let icon_box = Rect::new(tr.x + (tr.w - 40.0) / 2.0, tr.y + 8.0, 40.0, 40.0);
+                let mut drew_icon = false;
+                if let Some(url) = crate::bar::get_cached_icon(state, &app.path) {
+                    if let Some(bmp) = self.surface.get_or_load_data_url(&format!("sico:{}", app.path), &url) {
+                        p.draw_bitmap_rounded(&bmp, icon_box, 9.0);
+                        drew_icon = true;
+                    }
+                }
+                if !drew_icon {
+                    p.fill_rounded(icon_box, 10.0, Color::rgba(255, 255, 255, 0.10));
+                    let ch = app.name.chars().next().unwrap_or('A').to_uppercase().to_string();
+                    p.draw_text(&ch, icon_box, 16.0, 700, Color::WHITE, Align::Center, false);
+                }
+                p.draw_text(&app.name, Rect::new(tr.x + 2.0, tr.y + 52.0, tr.w - 4.0, 16.0), 10.5, 500, Color::INK2, Align::Center, false);
+                self.hits.push(HitRegion { rect: tr, id: hit_id, tooltip: Some(app.name.clone()) });
+            }
+
+            // Bottom user & power bar
+            p.line(16.0, h - 46.0, w - 16.0, h - 46.0, Color::rgba(255, 255, 255, 0.08), 1.0);
+            p.fill_circle(30.0, h - 23.0, 11.0, accent.with_alpha(0.26));
+            if cfg.mascot_enabled {
+                if let Some(bmp) = self.surface.get_or_load_bytes("m:idle_light", MASCOT_IDLE_LIGHT) {
+                    p.draw_bitmap(&bmp, Rect::new(20.0, h - 29.0, 20.0, 12.0));
+                }
+            }
+            p.draw_text(&cfg.user_name, Rect::new(48.0, h - 33.0, 160.0, 20.0), 12.0, 500, Color::WHITE, Align::Left, false);
+
+            let power_btns = [("pw:lock", "Lock"), ("pw:sleep", "Sleep"), ("pw:restart", "Restart"), ("pw:shutdown", "Power")];
+            let mut px = w - 18.0 - (4.0 * 58.0 + 18.0);
+            for (pid, plbl) in power_btns {
+                let pr = Rect::new(px, h - 34.0, 56.0, 22.0);
+                let hov = self.hover_id.as_deref() == Some(pid);
+                p.fill_rounded(pr, 8.0, if hov { Color::rgba(255, 255, 255, 0.14) } else { Color::rgba(255, 255, 255, 0.05) });
+                let tc = if pid == "pw:shutdown" && hov { Color::ROSE } else { Color::INK2 };
+                p.draw_text(plbl, pr, 10.0, 500, tc, Align::Center, false);
+                self.hits.push(HitRegion { rect: pr, id: pid.into(), tooltip: None });
+                px += 60.0;
+            }
+            return;
+        }
+
+        // Active typing results (Oriel 00:20.667: vivid math hero card + REAL app icons!)
+        let results = search::engine::run_search(&self.search_query, &apps);
+        let mut ry = 66.0;
+        for (i, res) in results.iter().take(7).enumerate() {
+            let is_math = res.kind == "math";
+            let rh = if is_math { 56.0 } else { 42.0 };
+            let r = Rect::new(14.0, ry, w - 28.0, rh);
+            let sel = i == self.search_selected;
+            let hit_id = format!("sr:{}:{}", res.kind, res.payload);
+            let hov = self.hover_id.as_deref() == Some(hit_id.as_str());
+
+            let bg = if is_math {
+                if sel || hov { Color::rgba(245, 158, 11, 0.18) } else { Color::rgba(245, 158, 11, 0.10) }
+            } else if sel || hov {
+                Color::rgba(255, 255, 255, 0.10)
+            } else {
+                Color::rgba(255, 255, 255, 0.03)
+            };
+            p.fill_rounded(r, 12.0, bg);
+            if sel {
+                p.stroke_rounded(r, 12.0, if is_math { Color::AMBER.with_alpha(0.65) } else { accent.with_alpha(0.55) }, 1.0);
+            }
+
+            if is_math {
+                let ir = Rect::new(r.x + 11.0, r.y + 10.0, 36.0, 36.0);
+                p.fill_rounded(ir, 10.0, Color::rgba(245, 158, 11, 0.24));
+                p.draw_text("=", ir, 20.0, 700, Color::AMBER, Align::Center, false);
+                p.draw_text(&res.title, Rect::new(r.x + 58.0, r.y + 7.0, r.w - 150.0, 26.0), 19.0, 700, Color::rgb(253, 224, 71), Align::Left, false);
+                p.draw_text(&res.subtitle, Rect::new(r.x + 58.0, r.y + 33.0, r.w - 150.0, 16.0), 10.5, 400, Color::INK2, Align::Left, false);
+                let cb = Rect::new(r.x + r.w - 76.0, r.y + 15.0, 64.0, 26.0);
+                p.fill_rounded(cb, 8.0, Color::rgba(245, 158, 11, 0.22));
+                p.draw_text("Copy ↵", cb, 10.5, 600, Color::WHITE, Align::Center, false);
+            } else {
+                let ir = Rect::new(r.x + 10.0, r.y + 6.0, 30.0, 30.0);
+                let mut drew = false;
+                if res.kind == "app" {
+                    if let Some(url) = crate::bar::get_cached_icon(state, &res.payload) {
+                        if let Some(bmp) = self.surface.get_or_load_data_url(&format!("sico:{}", res.payload), &url) {
+                            p.draw_bitmap_rounded(&bmp, ir, 7.0);
+                            drew = true;
+                        }
+                    }
+                }
+                if !drew {
+                    let (badge_bg, glyph, fg) = match res.kind.as_str() {
+                        "command" => (accent.with_alpha(0.24), "›", accent),
+                        "setting" => (Color::rgba(99, 102, 241, 0.24), "⚙", Color::rgb(165, 180, 252)),
+                        "web" => (Color::rgba(52, 211, 153, 0.22), "⌕", Color::EMERALD),
+                        _ => (Color::rgba(255, 255, 255, 0.10), "A", Color::WHITE),
+                    };
+                    p.fill_rounded(ir, 8.0, badge_bg);
+                    p.draw_text(glyph, ir, 14.0, 700, fg, Align::Center, false);
+                }
+                p.draw_text(&res.title, Rect::new(r.x + 50.0, r.y + 4.0, r.w - 150.0, 20.0), 13.0, 500, Color::WHITE, Align::Left, false);
+                p.draw_text(&res.subtitle, Rect::new(r.x + 50.0, r.y + 22.0, r.w - 150.0, 15.0), 10.0, 400, Color::INK3, Align::Left, false);
+                if sel {
+                    p.draw_text("↵", Rect::new(r.x + r.w - 30.0, r.y, 18.0, r.h), 13.0, 600, accent, Align::Center, false);
+                }
+            }
+
+            self.hits.push(HitRegion { rect: r, id: hit_id, tooltip: None });
+            ry += rh + 6.0;
+        }
+
+        // Keyboard hints footer
+        p.draw_text("↑↓ move   ·   ↵ choose   ·   esc close", Rect::new(18.0, h - 26.0, w - 36.0, 16.0), 10.0, 400, Color::INK3, Align::Left, false);
     }
 
     fn draw_wallpaper(&mut self, p: &mut Painter, state: &Arc<AppState>, w: f32, h: f32, accent: Color) {
@@ -2460,6 +2596,11 @@ impl PanelView {
                 }
                 drop(d);
                 state.save_config();
+            }
+            "sr:close" => return true,
+            s if s.starts_with("pw:") => {
+                let _ = win32::tray::power_action(&s[3..]);
+                return true;
             }
             s if s.starts_with("sr:") => {
                 let rest = &s[3..];

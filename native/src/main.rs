@@ -658,7 +658,14 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             LRESULT(0)
         }
         WM_APP_OPEN_SEARCH => {
-            let sw = HOST.with(|c| c.borrow().as_ref().map(|h| h.screen_w).unwrap_or(1920));
+            let sw = HOST.with(|c| {
+                if let Some(h) = c.borrow_mut().as_mut() {
+                    h.bar.pulse_flare();
+                    h.screen_w
+                } else {
+                    1920
+                }
+            });
             open_panel_kind(PanelKind::Search, sw / 2);
             LRESULT(0)
         }

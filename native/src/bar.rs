@@ -85,6 +85,11 @@ impl BarView {
         self.pill_w.max(64.0)
     }
 
+    pub fn pulse_flare(&mut self) {
+        self.state_flare = 1.0;
+        self.pill_animating = true;
+    }
+
     fn trigger_pill_mode(&mut self, mode: u8) {
         let dt = self.dt.clamp(0.001, 0.033);
         if mode != self.last_pill_mode {
@@ -1173,7 +1178,7 @@ fn format_time_short(now: chrono::DateTime<chrono::Local>, use_24h: bool) -> Str
     }
 }
 
-fn get_cached_icon(state: &Arc<AppState>, target: &str) -> Option<String> {
+pub fn get_cached_icon(state: &Arc<AppState>, target: &str) -> Option<String> {
     {
         let d = state.data.lock().unwrap();
         if let Some(cached) = d.icon_cache.get(target) {
