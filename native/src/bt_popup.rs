@@ -1,7 +1,6 @@
 use crate::gfx::{Align, Color, GfxContext, LayeredSurface, Painter, Rect};
 use crate::models::BluetoothDevice;
 use crate::state::{AppState, CONTROLLER_PS5, CONTROLLER_XBOX, EARBUDS_SOUNDCORE};
-use crate::bar::BAR_HEIGHT;
 use std::sync::Arc;
 use windows::Win32::Foundation::HWND;
 
@@ -112,12 +111,28 @@ impl BtPopupView {
         let bar_pos = state.data.lock().unwrap().config.bar_position.clone();
         let px = (sw - BT_POPUP_W) / 2;
         let base_y = if bar_pos == "bottom" {
-            sh - BAR_HEIGHT - BT_POPUP_H - 12
+            sh - BT_POPUP_H - 7
         } else {
-            BAR_HEIGHT + 12
+            7
         };
-        let slide = ((1.0 - eased) * 14.0).round() as i32;
-        let py = if bar_pos == "bottom" { base_y + slide } else { base_y - slide };
+        let py = base_y;
+        let clip = if self.anim_t < 0.995 && !self.closing {
+            let sw = 180.0_f32;
+            let cur_w = sw + (BT_POPUP_W as f32 - sw) * eased;
+            let cur_h = 36.0 + (BT_POPUP_H as f32 - 36.0) * eased;
+            let x0 = ((BT_POPUP_W as f32 - cur_w) * 0.5).max(0.0);
+            Some([x0, 0.0, x0 + cur_w, cur_h])
+        } else {
+            None
+        };
+        rf_glass::set_effects(
+            hwnd.0 as isize,
+            rf_glass::GlassEffects {
+                opacity: 0.72 + 0.28 * eased,
+                clip_rect: clip,
+                ..Default::default()
+            },
+        );
 
         let (bd_key, bd_bytes) = {
             let d = state.data.lock().unwrap();

@@ -596,18 +596,12 @@ fn render_panel() {
 
 fn open_panel_kind(kind: PanelKind, anchor_cx: i32) {
     let mut show_hwnd: Option<HWND> = None;
-    let mut hide_now = false;
+    let hide_now = false;
     HOST.with(|cell| {
         let Ok(mut guard) = cell.try_borrow_mut() else { return };
         if let Some(h) = guard.as_mut() {
-            if h.panel.kind == kind {
-                h.panel.kind = PanelKind::None;
-                h.bar.center_panel_open = false;
-                h.bar.pulse_flare();
-                let _ = h.panel.surface.resize(1, 1);
-                h.panel.surface.clear_bitmap_cache();
-                show_hwnd = Some(h.panel_hwnd);
-                hide_now = true;
+            if h.panel.kind == kind && !h.panel.closing {
+                let _ = h.panel.start_close();
                 return;
             }
             h.bar.center_panel_open = matches!(
@@ -639,7 +633,7 @@ fn open_panel_kind(kind: PanelKind, anchor_cx: i32) {
     }
 }
 
-fn close_panel() {
+fn force_close_panel() {
     let mut hide_hwnd: Option<HWND> = None;
     HOST.with(|cell| {
         let Ok(mut guard) = cell.try_borrow_mut() else { return };
@@ -648,7 +642,8 @@ fn close_panel() {
                 return;
             }
             h.panel.kind = PanelKind::None;
-            h.bar.center_panel_open = false;
+            h.panel.closing = false;
+            h.bar.center_panel_open = h.bt_popup.visible;
             h.bar.pulse_flare();
             let _ = h.panel.surface.resize(1, 1);
             h.panel.surface.clear_bitmap_cache();
@@ -661,6 +656,26 @@ fn close_panel() {
         }
         render_bar();
         trim_working_set();
+    }
+}
+
+fn close_panel() {
+    let is_island = HOST.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else { return false };
+        if let Some(h) = guard.as_mut() {
+            let island = matches!(
+                h.panel.kind,
+                PanelKind::Search | PanelKind::Home | PanelKind::Alerts | PanelKind::Calendar
+            );
+            if island {
+                h.panel.start_close();
+                return true;
+            }
+        }
+        false
+    });
+    if !is_island {
+        force_close_panel();
     }
 }
 
@@ -747,6 +762,11 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
             });
             unsafe { DragFinish(hdrop) };
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow_mut().as_mut() {
+                    h.bar.pulse_flare();
+                }
+            });
             render_bar();
             LRESULT(0)
         }
@@ -817,8 +837,16 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                         h.timer_accum = 0.0;
                     }
 
-                    // Smooth zero-redraw entrance fade + slide for open panel
-                    let _ = h.panel.step_anim(h.panel_hwnd, dt);
+                    // Seamless Dynamic Island open/close morph
+                    if h.panel.step_anim(h.panel_hwnd, dt) {
+                        h.panel.kind = PanelKind::None;
+                        h.bar.center_panel_open = h.bt_popup.visible;
+                        h.bar.pulse_flare();
+                        let _ = h.panel.surface.resize(1, 1);
+                        h.panel.surface.clear_bitmap_cache();
+                        unsafe { let _ = ShowWindow(h.panel_hwnd, SW_HIDE); }
+                        need_bar = true;
+                    }
 
                     // Live tick Stopwatch / Pomodoro / Colour Picker
                     if h.state.data.lock().unwrap().widgets_ui.tick(dt, &h.panel.kind) {
@@ -845,6 +873,9 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                     let pending_bt = h.state.data.lock().unwrap().pending_bt_popup.take();
                     if let Some(dev) = pending_bt {
                         h.bt_popup.show(dev);
+                        h.bar.center_panel_open = true;
+                        h.bar.pulse_flare();
+                        need_bar = true;
                         bt_vis_change = Some((h.bt_hwnd, true));
                     }
                     if h.bt_popup.visible {
@@ -857,6 +888,12 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                             dt,
                         );
                         if !still_vis {
+                            h.bar.center_panel_open = matches!(
+                                h.panel.kind,
+                                PanelKind::Search | PanelKind::Home | PanelKind::Alerts | PanelKind::Calendar
+                            );
+                            h.bar.pulse_flare();
+                            need_bar = true;
                             bt_vis_change = Some((h.bt_hwnd, false));
                         }
                     }
@@ -882,7 +919,7 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 }
             });
             if close_for_fs {
-                close_panel();
+                force_close_panel();
             }
             if let Some((hwnd, hide)) = fs_change {
                 let _ = ShowWindow(hwnd, if hide { SW_HIDE } else { SW_SHOWNA });

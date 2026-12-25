@@ -1043,15 +1043,20 @@ impl BarView {
                 let m = tm.remaining_secs / 60;
                 let s = tm.remaining_secs % 60;
                 let txt = format!("{}  {m:02}:{s:02}", tm.label);
+                let music_on = media.as_ref().map(|x| x.active && x.playing).unwrap_or(false);
+                let eq_w = if music_on { 20.0 } else { 0.0 };
                 self.trigger_pill_mode(3);
                 let _ = self.update_pill_text(&tm.label);
                 let tw = p.gfx.measure_text(&txt, 12.0, 600);
-                let cw = self.spring_pill_w((tw + 80.0).max(150.0));
+                let cw = self.spring_pill_w((tw + 80.0 + eq_w).max(150.0));
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, Color::AMBER, accent2, false);
                 self.draw_pill_flare(&p, cr, Color::AMBER, accent2);
-                let clip_r = Rect::new(cr.x + 14.0, pill_y, (cw - 74.0).max(1.0), pill_h);
+                let clip_r = Rect::new(cr.x + 14.0, pill_y, (cw - 74.0 - eq_w).max(1.0), pill_h);
                 self.draw_slot_text(&mut p, clip_r, &txt, 0.0, pill_y, pill_h, 12.0, 600, Color::AMBER);
+                if music_on {
+                    p.icon_eq(cr.x + cr.w - 68.0, pill_y + pill_h / 2.0, self.anim_t * 1.9, accent2);
+                }
                 let pr = Rect::new(cr.x + cr.w - 54.0, pill_y + 7.0, 22.0, 22.0);
                 p.fill_circle(pr.x + 11.0, pr.y + 11.0, 11.0, Color::rgba(255, 255, 255, 0.14));
                 if tm.running {
@@ -1078,7 +1083,8 @@ impl BarView {
                 let view_w = full_tw.min(max_view);
                 let cov_w = if m.cover_data_url.is_some() { 26.0 } else { 0.0 };
                 let mw = if cfg.mascot_enabled { 36.0 } else { 0.0 };
-                let target_w = (12.0 + cov_w + mw + view_w + 34.0).max(168.0);
+                let hover_swell = if self.hover_id.as_deref() == Some("p:home") { 10.0 } else { 0.0 };
+                let target_w = (12.0 + cov_w + mw + view_w + 34.0 + hover_swell).max(168.0);
                 let cw = self.spring_pill_w(target_w);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));
@@ -1128,7 +1134,8 @@ impl BarView {
                 let _ = self.update_pill_text(&txt);
                 let tw = p.gfx.measure_text(&txt, 12.0, 600);
                 let mw = if cfg.mascot_enabled { 38.0 } else { 0.0 };
-                let target_w = 14.0 + mw + tw + 18.0;
+                let hover_swell = if self.hover_id.as_deref() == Some("p:home") { 10.0 } else { 0.0 };
+                let target_w = 14.0 + mw + tw + 18.0 + hover_swell;
                 let cw = self.spring_pill_w(target_w);
                 let cr = Rect::new(center_x - cw / 2.0, pill_y, cw, pill_h);
                 p.glass_pill(cr, base, accent, accent2, self.hover_id.as_deref() == Some("p:home"));

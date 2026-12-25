@@ -21,7 +21,10 @@ pub struct PanelView {
     pub settings_tab: usize, // 0=General, 1=Quick, 2=Widgets, 3=About
     pub anim_alpha: u8,
     pub anim_t: f32,
+    pub closing: bool,
     pub origin_pill_w: f32,
+    pub from_w: f32,
+    pub from_h: f32,
     pub slide_from_top: bool,
     pub dragging_vol: bool,
     pub dragging_bri: bool,
@@ -50,7 +53,10 @@ impl PanelView {
             settings_tab: 0,
             anim_alpha: 255,
             anim_t: 1.0,
+            closing: false,
             origin_pill_w: 170.0,
+            from_w: 170.0,
+            from_h: 36.0,
             slide_from_top: true,
             dragging_vol: false,
             dragging_bri: false,
@@ -141,8 +147,17 @@ impl PanelView {
     }
 
     pub fn open(&mut self, kind: PanelKind, anchor_cx: i32, state: &Arc<AppState>) {
+        // If already open, morph seamlessly from previous panel dimensions instead of snapping from pill!
+        if self.kind != PanelKind::None && !self.closing {
+            self.from_w = self.w.max(120) as f32;
+            self.from_h = self.h.max(36) as f32;
+        } else {
+            self.from_w = self.origin_pill_w.max(120.0);
+            self.from_h = 36.0;
+        }
         self.kind = kind.clone();
         self.anchor_cx = anchor_cx;
+        self.closing = false;
         self.anim_t = 0.0;
         self.anim_alpha = 20;
         self.slide_from_top = state.data.lock().unwrap().config.bar_position != "bottom";
@@ -205,12 +220,23 @@ impl PanelView {
         }
     }
 
+    pub fn start_close(&mut self) -> bool {
+        if self.kind == PanelKind::None || self.closing {
+            return false;
+        }
+        self.closing = true;
+        self.from_w = self.origin_pill_w.max(120.0);
+        self.from_h = 36.0;
+        self.anim_t = 1.0;
+        true
+    }
+
     fn apply_morph_effects(&mut self, hwnd: HWND) {
         let is_island = matches!(
             self.kind,
             PanelKind::Search | PanelKind::Home | PanelKind::Alerts | PanelKind::Calendar
         );
-        if self.anim_t >= 0.995 {
+        if !self.closing && self.anim_t >= 0.995 {
             self.anim_alpha = 255;
             rf_glass::set_effects(
                 hwnd.0 as isize,
@@ -224,25 +250,41 @@ impl PanelView {
         }
         let t = self.anim_t.clamp(0.0, 1.0);
         let inv = 1.0 - t;
-        // Fast physical glass snap + soft elastic cushion
+        // Fast physical glass snap + soft elastic cushion (runs forwards on open, backwards on close!)
         let ease = 1.0 - inv * inv * inv * inv;
-        let c1 = 1.15;
+        let c1 = 1.05;
         let c3 = c1 + 1.0;
-        let spring = (1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)).clamp(0.0, 1.0);
-        // Content fades in slightly behind the physical glass morph (like Apple Dynamic Island / Oriel 00:05.333)
-        let content_t = ((t - 0.14) / 0.86).clamp(0.0, 1.0);
-        let content_alpha = 1.0 - (1.0 - content_t) * (1.0 - content_t);
+        let spring = if self.closing {
+            ease
+        } else {
+            (1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)).clamp(0.0, 1.0)
+        };
+        // Content fades in behind the physical glass morph, fades out early on shrink
+        let content_t = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
+        let content_alpha = content_t * content_t;
         self.anim_alpha = (content_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
 
         let fw = self.w.max(1) as f32;
         let fh = self.h.max(1) as f32;
         let clip = if is_island {
-            // Morph straight out of the EXACT center pill rect (origin_pill_w x 36) -> (pw x ph)!
-            let sw = self.origin_pill_w.clamp(120.0, fw);
-            let cur_w = sw + (fw - sw) * ease;
-            let cur_h = (36.0_f32.min(fh)) + (fh - 36.0_f32.min(fh)) * spring;
+            let sw = self.from_w.clamp(120.0, fw.max(self.from_w));
+            let sh = self.from_h.clamp(36.0, fh.max(self.from_h));
+            let cur_w = (sw + (fw - sw) * ease).clamp(80.0, fw);
+            let cur_h = (sh + (fh - sh) * spring).clamp(36.0, fh);
             let x0 = ((fw - cur_w) * 0.5).max(0.0);
             let x1 = (x0 + cur_w).min(fw);
+            // Smooth liquid corner radius: pill-round (18px) when compact -> panel (22px) when open
+            let rad = 18.0 + (22.0 - 18.0) * ease;
+            rf_glass::set_options(
+                hwnd.0 as isize,
+                rf_glass::GlassOptions {
+                    dark: true,
+                    radius_px: Some(rad),
+                    cut_corners: true,
+                    shape: None,
+                    shadow: None,
+                },
+            );
             if self.slide_from_top {
                 Some([x0, 0.0, x1, cur_h])
             } else {
@@ -260,7 +302,6 @@ impl PanelView {
         rf_glass::set_effects(
             hwnd.0 as isize,
             rf_glass::GlassEffects {
-                // Glass stays solid and physical from frame 0 while stretching!
                 opacity: 0.72 + 0.28 * ease,
                 clip_rect: clip,
                 ..Default::default()
@@ -268,16 +309,28 @@ impl PanelView {
         );
     }
 
-    /// True seamless Dynamic Island morph (stretches outward & blooms downward from the exact pill rect).
+    /// True seamless Dynamic Island morph (returns `Some(true)` on final closing frame!).
     pub fn step_anim(&mut self, hwnd: HWND, dt: f32) -> bool {
-        if self.kind == PanelKind::None || self.anim_t >= 1.0 {
+        if self.kind == PanelKind::None {
+            return false;
+        }
+        if self.closing {
+            self.anim_t = (self.anim_t - dt / 0.18).max(0.0);
+            self.apply_morph_effects(hwnd);
+            self.surface.present_only(hwnd, self.x, self.y, self.anim_alpha);
+            if self.anim_t <= 0.001 {
+                self.closing = false;
+                return true; // finished closing!
+            }
+            return false;
+        }
+        if self.anim_t >= 1.0 {
             return false;
         }
         self.anim_t = (self.anim_t + dt / 0.26).min(1.0);
         self.apply_morph_effects(hwnd);
-        // Never shift y off-screen; stay locked right to the pill edge!
         self.surface.present_only(hwnd, self.x, self.y, self.anim_alpha);
-        true
+        false
     }
 
     pub fn render(&mut self, hwnd: HWND, gfx: &mut GfxContext, state: &Arc<AppState>, sw: i32, sh: i32) {
