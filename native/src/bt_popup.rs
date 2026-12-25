@@ -84,7 +84,7 @@ impl BtPopupView {
         self.float_t += dt;
 
         if !self.closing {
-            self.anim_t = (self.anim_t + dt / 0.24).min(1.0);
+            self.anim_t = (self.anim_t + dt / 0.46).min(1.0);
             if self.anim_t >= 1.0 {
                 self.hold_secs -= dt;
                 if self.hold_secs <= 0.0 {
@@ -92,7 +92,7 @@ impl BtPopupView {
                 }
             }
         } else {
-            self.anim_t = (self.anim_t - dt / 0.20).max(0.0);
+            self.anim_t = (self.anim_t - dt / 0.30).max(0.0);
             if self.anim_t <= 0.0 {
                 self.visible = false;
                 self.device = None;

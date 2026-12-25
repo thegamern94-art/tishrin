@@ -73,8 +73,8 @@ impl BarView {
     fn spring_pill_w(&mut self, target_w: f32) -> f32 {
         let dt = self.dt.clamp(0.001, 0.033);
         let disp = target_w - self.pill_w;
-        // Oriel-style elastic Dynamic Island spring (zeta ~0.60: snappy expand + soft fluid cushion)
-        let accel = disp * 320.0 - self.pill_w_vel * 21.5;
+        // Silky, noticeable elastic Dynamic Island spring (zeta ~0.56: lush expansion + soft cushion)
+        let accel = disp * 190.0 - self.pill_w_vel * 15.5;
         self.pill_w_vel += accel * dt;
         self.pill_w += self.pill_w_vel * dt;
         if disp.abs() < 0.25 && self.pill_w_vel.abs() < 0.8 {
@@ -99,7 +99,7 @@ impl BarView {
             self.state_flare = 1.0;
             self.pill_animating = true;
         } else if self.state_flare > 0.0 {
-            self.state_flare = (self.state_flare - dt * 1.35).max(0.0);
+            self.state_flare = (self.state_flare - dt * 0.85).max(0.0);
             if self.state_flare > 0.01 {
                 self.pill_animating = true;
             }

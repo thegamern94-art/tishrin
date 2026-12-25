@@ -243,15 +243,15 @@ impl PanelView {
         let inv = 1.0 - t;
         // Fast physical glass snap + soft elastic cushion (runs forwards on open, backwards on close!)
         let ease = 1.0 - inv * inv * inv * inv;
-        let c1 = 1.05;
+        let c1 = 1.25;
         let c3 = c1 + 1.0;
         let spring = if self.closing {
             ease
         } else {
             (1.0 + c3 * (t - 1.0).powi(3) + c1 * (t - 1.0).powi(2)).clamp(0.0, 1.0)
         };
-        // Content fades in behind the physical glass morph, fades out early on shrink
-        let content_t = ((t - 0.16) / 0.84).clamp(0.0, 1.0);
+        // Content fades in gracefully after the glass island opens halfway
+        let content_t = ((t - 0.22) / 0.78).clamp(0.0, 1.0);
         let content_alpha = content_t * content_t;
         self.anim_alpha = (content_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
 
@@ -299,7 +299,7 @@ impl PanelView {
             return false;
         }
         if self.closing {
-            self.anim_t = (self.anim_t - dt / 0.18).max(0.0);
+            self.anim_t = (self.anim_t - dt / 0.30).max(0.0);
             self.apply_morph_effects(hwnd);
             self.surface.present_only(hwnd, self.x, self.y, self.anim_alpha);
             if self.anim_t <= 0.001 {
@@ -311,7 +311,7 @@ impl PanelView {
         if self.anim_t >= 1.0 {
             return false;
         }
-        self.anim_t = (self.anim_t + dt / 0.26).min(1.0);
+        self.anim_t = (self.anim_t + dt / 0.46).min(1.0);
         self.apply_morph_effects(hwnd);
         self.surface.present_only(hwnd, self.x, self.y, self.anim_alpha);
         false
