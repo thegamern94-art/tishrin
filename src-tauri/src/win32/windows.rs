@@ -3,8 +3,10 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use std::io::Cursor;
 
 #[cfg(windows)]
+use windows_core::BOOL;
+#[cfg(windows)]
 use windows::Win32::{
-    Foundation::{BOOL, HWND, LPARAM, RECT},
+    Foundation::{HWND, LPARAM, RECT},
     Graphics::{
         Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
         Gdi::{
@@ -29,7 +31,7 @@ use windows::Win32::{
 
 #[cfg(windows)]
 extern "system" {
-    fn PrintWindow(hwnd: HWND, hdc_blt: windows::Win32::Graphics::Gdi::HDC, n_flags: u32) -> BOOL;
+    fn PrintWindow(hwnd: HWND, hdc_blt: windows::Win32::Graphics::Gdi::HDC, n_flags: u32) -> windows_core::BOOL;
 }
 
 #[cfg(windows)]
@@ -137,15 +139,15 @@ fn capture_thumbnail(hwnd: HWND, max_w: u32, max_h: u32) -> Option<String> {
         }
 
         let screen_dc = GetDC(None);
-        let mem_dc = CreateCompatibleDC(screen_dc);
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
         let bmp = CreateCompatibleBitmap(screen_dc, w, h);
-        let old = SelectObject(mem_dc, bmp);
+        let old = SelectObject(mem_dc, bmp.into());
 
         let printed = PrintWindow(hwnd, mem_dc, PW_RENDERFULLCONTENT).as_bool();
         if !printed {
-            let win_dc = GetDC(hwnd);
-            let _ = BitBlt(mem_dc, 0, 0, w, h, win_dc, 0, 0, SRCCOPY);
-            ReleaseDC(hwnd, win_dc);
+            let win_dc = GetDC(Some(hwnd));
+            let _ = BitBlt(mem_dc, 0, 0, w, h, Some(win_dc), 0, 0, SRCCOPY);
+            ReleaseDC(Some(hwnd), win_dc);
         }
 
         let mut bmi = BITMAPINFO {
@@ -173,7 +175,7 @@ fn capture_thumbnail(hwnd: HWND, max_w: u32, max_h: u32) -> Option<String> {
         );
 
         SelectObject(mem_dc, old);
-        let _ = DeleteObject(bmp);
+        let _ = DeleteObject(bmp.into());
         let _ = DeleteDC(mem_dc);
         ReleaseDC(None, screen_dc);
 
@@ -277,7 +279,7 @@ pub fn close_window(hwnd_raw: u64) -> Result<(), String> {
     #[cfg(windows)]
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
-        PostMessageW(hwnd, WM_CLOSE, None, None).map_err(|e| e.to_string())
+        PostMessageW(Some(hwnd), WM_CLOSE, windows::Win32::Foundation::WPARAM(0), LPARAM(0)).map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {
@@ -290,7 +292,7 @@ pub fn minimize_window(hwnd_raw: u64) -> Result<(), String> {
     #[cfg(windows)]
     unsafe {
         let hwnd = HWND(hwnd_raw as *mut _);
-        if !IsWindow(hwnd).as_bool() {
+        if !IsWindow(Some(hwnd)).as_bool() {
             return Err("Invalid window handle".into());
         }
         let _ = ShowWindow(hwnd, SW_MINIMIZE);
@@ -413,7 +415,7 @@ pub fn snap_last_window(zone: &str) -> Result<(), String> {
             "center" => (wx + ww / 8, wy + wh / 12, (ww * 3) / 4, (wh * 5) / 6),
             _ => return Err(format!("Unknown layout zone: {zone}")),
         };
-        let _ = SetWindowPos(hwnd, HWND_TOP, x, y, w, h, SWP_SHOWWINDOW);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOP), x, y, w, h, SWP_SHOWWINDOW);
         let _ = SetForegroundWindow(hwnd);
         Ok(())
     }

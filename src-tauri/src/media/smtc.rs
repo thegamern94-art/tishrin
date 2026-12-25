@@ -32,7 +32,7 @@ pub fn get_media_state() -> MediaState {
     let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
         return empty;
     };
-    let Ok(manager) = op.get() else {
+    let Ok(manager) = op.join() else {
         return empty;
     };
 
@@ -76,21 +76,21 @@ pub fn get_media_state() -> MediaState {
     let props = session
         .TryGetMediaPropertiesAsync()
         .ok()
-        .and_then(|p| p.get().ok());
+        .and_then(|p| p.join().ok());
 
     let (title, artist, album, cover_data_url) = if let Some(p) = props {
         let title = p.Title().map(|s| s.to_string()).unwrap_or_default();
         let artist = p.Artist().map(|s| s.to_string()).unwrap_or_default();
         let album = p.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
         let cover = p.Thumbnail().ok().and_then(|thumb| {
-            let stream = thumb.OpenReadAsync().ok()?.get().ok()?;
+            let stream = thumb.OpenReadAsync().ok()?.join().ok()?;
             let size = stream.Size().ok()? as usize;
             if size == 0 || size > 4 * 1024 * 1024 {
                 return None;
             }
             let reader = DataReader::CreateDataReader(&stream).ok()?;
             reader.SetInputStreamOptions(InputStreamOptions::ReadAhead).ok()?;
-            let loaded = reader.LoadAsync(size as u32).ok()?.get().ok()? as usize;
+            let loaded = reader.LoadAsync(size as u32).ok()?.join().ok()? as usize;
             let mut buf = vec![0u8; loaded];
             reader.ReadBytes(&mut buf).ok()?;
             let mime = if buf.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
@@ -178,24 +178,24 @@ pub fn media_control(action: &str) -> Result<(), String> {
         use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
             .map_err(|e| e.to_string())?
-            .get()
+            .join()
             .map_err(|e| e.to_string())?;
         let session = manager.GetCurrentSession().map_err(|e| e.to_string())?;
         match action {
             "toggle" => {
-                let _ = session.TryTogglePlayPauseAsync().and_then(|o| o.get());
+                let _ = session.TryTogglePlayPauseAsync().and_then(|o| o.join());
             }
             "play" => {
-                let _ = session.TryPlayAsync().and_then(|o| o.get());
+                let _ = session.TryPlayAsync().and_then(|o| o.join());
             }
             "pause" => {
-                let _ = session.TryPauseAsync().and_then(|o| o.get());
+                let _ = session.TryPauseAsync().and_then(|o| o.join());
             }
             "next" => {
-                let _ = session.TrySkipNextAsync().and_then(|o| o.get());
+                let _ = session.TrySkipNextAsync().and_then(|o| o.join());
             }
             "prev" => {
-                let _ = session.TrySkipPreviousAsync().and_then(|o| o.get());
+                let _ = session.TrySkipPreviousAsync().and_then(|o| o.join());
             }
             _ => return Err(format!("Unknown media action: {action}")),
         }
@@ -213,11 +213,11 @@ pub fn media_seek(seconds: f64) -> Result<(), String> {
         use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
         let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
             .map_err(|e| e.to_string())?
-            .get()
+            .join()
             .map_err(|e| e.to_string())?;
         let session = manager.GetCurrentSession().map_err(|e| e.to_string())?;
         let ticks = (seconds.max(0.0) * 10_000_000.0) as i64;
-        let _ = session.TryChangePlaybackPositionAsync(ticks).and_then(|o| o.get());
+        let _ = session.TryChangePlaybackPositionAsync(ticks).and_then(|o| o.join());
     }
     #[cfg(not(windows))]
     {

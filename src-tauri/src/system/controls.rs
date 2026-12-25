@@ -187,7 +187,7 @@ pub fn get_dark_mode() -> bool {
         if RegOpenKeyExW(
             HKEY_CURRENT_USER,
             w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            0,
+            Some(0),
             KEY_READ,
             &mut hkey,
         )
@@ -224,7 +224,7 @@ pub fn set_dark_mode(dark: bool) -> Result<(), String> {
         RegOpenKeyExW(
             HKEY_CURRENT_USER,
             w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
-            0,
+            Some(0),
             KEY_SET_VALUE,
             &mut hkey,
         )
@@ -232,8 +232,8 @@ pub fn set_dark_mode(dark: bool) -> Result<(), String> {
         .map_err(|_| "Could not open Personalize registry key".to_string())?;
         let val: u32 = if dark { 0 } else { 1 };
         let bytes = val.to_le_bytes();
-        let _ = RegSetValueExW(hkey, w!("AppsUseLightTheme"), 0, REG_DWORD, Some(&bytes));
-        let _ = RegSetValueExW(hkey, w!("SystemUsesLightTheme"), 0, REG_DWORD, Some(&bytes));
+        let _ = RegSetValueExW(hkey, w!("AppsUseLightTheme"), Some(0), REG_DWORD, Some(&bytes));
+        let _ = RegSetValueExW(hkey, w!("SystemUsesLightTheme"), Some(0), REG_DWORD, Some(&bytes));
         let _ = RegCloseKey(hkey);
     }
     #[cfg(not(windows))]
@@ -268,7 +268,7 @@ fn get_radio_states() -> (Option<bool>, Option<bool>) {
     let mut wifi = None;
     let mut bt = None;
     if let Ok(op) = Radio::GetRadiosAsync() {
-        if let Ok(list) = op.get() {
+        if let Ok(list) = op.join() {
             if let Ok(len) = list.Size() {
                 for i in 0..len {
                     if let Ok(radio) = list.GetAt(i) {
@@ -302,14 +302,14 @@ pub fn toggle_radio(kind_name: &str) -> Result<bool, String> {
             other => return Err(format!("Unknown radio kind: {other}")),
         };
         if let Ok(req) = Radio::RequestAccessAsync() {
-            if let Ok(status) = req.get() {
+            if let Ok(status) = req.join() {
                 if status != RadioAccessStatus::Allowed {
                     return Err("Windows denied radio access permission".into());
                 }
             }
         }
         let op = Radio::GetRadiosAsync().map_err(|e| e.to_string())?;
-        let list = op.get().map_err(|e| e.to_string())?;
+        let list = op.join().map_err(|e| e.to_string())?;
         let len = list.Size().map_err(|e| e.to_string())?;
         for i in 0..len {
             let radio = list.GetAt(i).map_err(|e| e.to_string())?;
@@ -317,7 +317,7 @@ pub fn toggle_radio(kind_name: &str) -> Result<bool, String> {
                 let is_on = radio.State().map(|s| s == RadioState::On).unwrap_or(false);
                 let next_state = if is_on { RadioState::Off } else { RadioState::On };
                 let set_op = radio.SetStateAsync(next_state).map_err(|e| e.to_string())?;
-                let res = set_op.get().map_err(|e| e.to_string())?;
+                let res = set_op.join().map_err(|e| e.to_string())?;
                 if res != RadioAccessStatus::Allowed {
                     return Err(format!("Could not toggle {kind_name}: {res:?}"));
                 }
@@ -386,7 +386,7 @@ pub fn get_night_light() -> bool {
         let subkey = HSTRING::from(NIGHT_LIGHT_KEY);
         let value = HSTRING::from("Data");
         let mut hkey = Default::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, &subkey, 0, KEY_READ, &mut hkey).is_ok() {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &subkey, Some(0), KEY_READ, &mut hkey).is_ok() {
             let mut size: u32 = 0;
             let mut ty = REG_VALUE_TYPE::default();
             if RegQueryValueExW(hkey, &value, None, Some(&mut ty), None, Some(&mut size)).is_ok()
@@ -425,7 +425,7 @@ pub fn toggle_night_light() -> Result<bool, String> {
         let subkey = HSTRING::from(NIGHT_LIGHT_KEY);
         let value = HSTRING::from("Data");
         let mut hkey = Default::default();
-        RegOpenKeyExW(HKEY_CURRENT_USER, &subkey, 0, KEY_READ | KEY_SET_VALUE, &mut hkey)
+        RegOpenKeyExW(HKEY_CURRENT_USER, &subkey, Some(0), KEY_READ | KEY_SET_VALUE, &mut hkey)
             .ok()
             .map_err(|_| "Could not open Windows Night Light registry key".to_string())?;
         let mut size: u32 = 0;
@@ -452,7 +452,7 @@ pub fn toggle_night_light() -> Result<bool, String> {
             let _ = RegCloseKey(hkey);
             return Err("Unexpected Night Light state format".into());
         };
-        let s = RegSetValueExW(hkey, &value, 0, REG_BINARY, Some(&next_bytes));
+        let s = RegSetValueExW(hkey, &value, Some(0), REG_BINARY, Some(&next_bytes));
         let _ = RegCloseKey(hkey);
         if s.is_err() {
             return Err("Failed writing Night Light state".into());
@@ -514,7 +514,7 @@ fn read_mmdevice_name(device_id: &str) -> String {
         if RegOpenKeyExW(
             HKEY_LOCAL_MACHINE,
             &HSTRING::from(path),
-            0,
+            Some(0),
             KEY_READ,
             &mut hkey,
         )
@@ -690,7 +690,7 @@ pub fn set_keyboard_layout(hkl: u64) -> Result<(), String> {
         let fg = GetForegroundWindow();
         if !fg.0.is_null() {
             let _ = PostMessageW(
-                fg,
+                Some(fg),
                 WM_INPUTLANGCHANGEREQUEST,
                 WPARAM(0),
                 LPARAM(hkl as isize),

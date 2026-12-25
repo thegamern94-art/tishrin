@@ -166,10 +166,10 @@ impl AppState {
         };
         unsafe {
             if bar != 0 {
-                let _ = PostMessageW(HWND(bar as *mut _), WM_APP_REDRAW, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(Some(HWND(bar as *mut _)), WM_APP_REDRAW, WPARAM(0), LPARAM(0));
             }
             if panel != 0 {
-                let _ = PostMessageW(HWND(panel as *mut _), WM_APP_REDRAW, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(Some(HWND(panel as *mut _)), WM_APP_REDRAW, WPARAM(0), LPARAM(0));
             }
         }
     }
@@ -616,7 +616,7 @@ impl AppState {
                             let hwnd_raw = st.data.lock().unwrap().bar_hwnd;
                             if hwnd_raw != 0 {
                                 unsafe {
-                                    let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_APP_QUIT, WPARAM(0), LPARAM(0));
+                                    let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_APP_QUIT, WPARAM(0), LPARAM(0));
                                 }
                             }
                         }

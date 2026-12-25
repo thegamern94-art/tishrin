@@ -141,6 +141,13 @@ impl PanelView {
         let slide = ((1.0 - eased) * 8.0).round() as i32;
         let py = if self.slide_from_top { self.y - slide } else { self.y + slide };
         self.surface.present_only(hwnd, self.x, py, self.anim_alpha);
+        rf_glass::set_effects(
+            hwnd.0 as isize,
+            rf_glass::GlassEffects {
+                opacity: eased,
+                ..Default::default()
+            },
+        );
         true
     }
 
@@ -196,13 +203,20 @@ impl PanelView {
             })
         });
 
+        let live_glass = !matches!(
+            rf_glass::state(hwnd.0 as isize),
+            rf_glass::GlassState::Off | rf_glass::GlassState::Failed(_)
+        );
         self.surface.begin();
-        let rt = self.surface.rt.clone();
+        let rt: windows::Win32::Graphics::Direct2D::ID2D1RenderTarget =
+            windows_core::Interface::cast(&self.surface.rt).expect("cast to ID2D1RenderTarget");
         {
             let mut p = Painter {
                 rt: &rt,
                 gfx,
                 backdrop,
+                live_glass,
+                pills: None,
             };
             p.glass_panel(Rect::new(0.0, 0.0, pw as f32, ph as f32), 22.0, base, panel_g1, panel_g2);
 

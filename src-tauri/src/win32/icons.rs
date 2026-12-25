@@ -360,7 +360,7 @@ fn extract_win32_icon(path: &Path) -> Option<String> {
 
         let mut bm = BITMAP::default();
         let got = GetObjectW(
-            ii.hbmColor,
+            ii.hbmColor.into(),
             std::mem::size_of::<BITMAP>() as i32,
             Some(&mut bm as *mut _ as *mut _),
         );
@@ -432,10 +432,10 @@ fn extract_win32_icon(path: &Path) -> Option<String> {
         };
 
         if !ii.hbmColor.is_invalid() {
-            let _ = DeleteObject(ii.hbmColor);
+            let _ = DeleteObject(ii.hbmColor.into());
         }
         if !ii.hbmMask.is_invalid() {
-            let _ = DeleteObject(ii.hbmMask);
+            let _ = DeleteObject(ii.hbmMask.into());
         }
         let _ = DestroyIcon(hicon);
         result

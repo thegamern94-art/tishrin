@@ -27,6 +27,7 @@ pub struct BarView {
     pub dock_wave_mix: f32,
     pub dock_scales: Vec<f32>,
     pub dock_w: f32,
+    pub live_glass: bool,
 }
 
 #[derive(Clone)]
@@ -57,6 +58,7 @@ impl BarView {
             dock_wave_mix: 0.0,
             dock_scales: Vec::new(),
             dock_w: 200.0,
+            live_glass: false,
         })
     }
 
@@ -194,13 +196,17 @@ impl BarView {
             })
         });
 
+        let pills_rc = std::rc::Rc::clone(&self.surface.pills);
         self.surface.begin();
-        let rt = self.surface.rt.clone();
+        let rt: windows::Win32::Graphics::Direct2D::ID2D1RenderTarget =
+            windows_core::Interface::cast(&self.surface.rt).expect("cast to ID2D1RenderTarget");
         {
             let mut p = Painter {
                 rt: &rt,
                 gfx,
                 backdrop,
+                live_glass: self.live_glass,
+                pills: Some(pills_rc),
             };
 
             // ==================== LEFT PILLS ====================

@@ -16,7 +16,7 @@ pub fn get_active_wallpaper_path() -> Option<String> {
         if RegOpenKeyExW(
             HKEY_CURRENT_USER,
             w!("Control Panel\\Desktop"),
-            0,
+            Some(0),
             KEY_READ,
             &mut hkey,
         )

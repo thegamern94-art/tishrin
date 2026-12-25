@@ -202,7 +202,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
             let status = RegOpenKeyExW(
                 HKEY_CURRENT_USER,
                 w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
-                0,
+                Some(0),
                 KEY_SET_VALUE,
                 &mut hkey,
             );
@@ -217,7 +217,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
                         wide.as_ptr() as *const u8,
                         wide.len() * 2,
                     );
-                    let _ = RegSetValueExW(hkey, w!("Tishrin"), 0, REG_SZ, Some(bytes));
+                    let _ = RegSetValueExW(hkey, w!("Tishrin"), Some(0), REG_SZ, Some(bytes));
                 }
             } else {
                 let _ = RegDeleteValueW(hkey, w!("Tishrin"));

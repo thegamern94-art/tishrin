@@ -1,22 +1,35 @@
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use std::collections::HashMap;
 use std::f32::consts::PI;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{COLORREF, POINT, RECT, SIZE};
+use windows_core::{Interface, PCWSTR};
+use windows_numerics::{Matrix3x2, Vector2};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
     D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN,
-    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1LinearGradientBrush,
-    ID2D1RadialGradientBrush, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ARC_SEGMENT,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext,
+    ID2D1Factory, ID2D1Factory1, ID2D1LinearGradientBrush, ID2D1RadialGradientBrush,
+    ID2D1RenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ARC_SEGMENT,
     D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_LINE_JOIN_ROUND, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
-    D2D1_STROKE_STYLE_PROPERTIES, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES,
+    D2D1_BITMAP_PROPERTIES1, D2D1_CAP_STYLE_ROUND, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+    D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_SWEEP_DIRECTION_CLOCKWISE,
+};
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
+};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+};
+use windows::Win32::Graphics::DirectComposition::{
+    DCompositionCreateDevice, IDCompositionDevice, IDCompositionEffectGroup,
+    IDCompositionTarget, IDCompositionVisual,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
@@ -27,13 +40,20 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
-use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
-use windows::Win32::Graphics::Gdi::{AC_SRC_ALPHA, AC_SRC_OVER, BLENDFUNCTION};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, IDXGIDevice, IDXGIFactory2, IDXGISurface, IDXGISwapChain1, DXGI_PRESENT,
+    DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
+    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+};
+use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+
+#[inline]
+fn pt(x: f32, y: f32) -> Vector2 {
+    Vector2::new(x, y)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Color {
@@ -132,6 +152,11 @@ pub struct HitRegion {
 
 pub struct GfxContext {
     pub d2d: ID2D1Factory,
+    pub d2d_device: ID2D1Device,
+    pub dxgi_dev: IDXGIDevice,
+    pub dcomp: IDCompositionDevice,
+    pub dxgi_factory: IDXGIFactory2,
+    pub _d3d: ID3D11Device,
     pub dwrite: IDWriteFactory,
     pub round_stroke: ID2D1StrokeStyle,
     font_cache: HashMap<(u32, u32, bool), IDWriteTextFormat>,
@@ -140,9 +165,47 @@ pub struct GfxContext {
 impl GfxContext {
     pub fn new() -> Result<Self, String> {
         unsafe {
-            let d2d: ID2D1Factory =
+            let mut d3d_dev: Option<ID3D11Device> = None;
+            let levels = [D3D_FEATURE_LEVEL_11_0];
+            let hr = D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                windows::Win32::Foundation::HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&levels),
+                D3D11_SDK_VERSION,
+                Some(&mut d3d_dev),
+                None,
+                None,
+            );
+            if hr.is_err() || d3d_dev.is_none() {
+                D3D11CreateDevice(
+                    None,
+                    D3D_DRIVER_TYPE_WARP,
+                    windows::Win32::Foundation::HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    Some(&levels),
+                    D3D11_SDK_VERSION,
+                    Some(&mut d3d_dev),
+                    None,
+                    None,
+                )
+                .map_err(|e| format!("D3D11CreateDevice: {e}"))?;
+            }
+            let d3d = d3d_dev.ok_or("D3D11CreateDevice returned null")?;
+            let dxgi_dev: IDXGIDevice = d3d.cast().map_err(|e| format!("IDXGIDevice: {e}"))?;
+            let dxgi_factory: IDXGIFactory2 =
+                CreateDXGIFactory1().map_err(|e| format!("CreateDXGIFactory1: {e}"))?;
+            let dcomp: IDCompositionDevice = DCompositionCreateDevice(&dxgi_dev)
+                .map_err(|e| format!("DCompositionCreateDevice: {e}"))?;
+
+            let d2d_f1: ID2D1Factory1 =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
                     .map_err(|e| format!("D2D1CreateFactory: {e}"))?;
+            let d2d_device = d2d_f1
+                .CreateDevice(&dxgi_dev)
+                .map_err(|e| format!("CreateDevice(D2D): {e}"))?;
+            let d2d: ID2D1Factory = d2d_f1.cast().map_err(|e| format!("ID2D1Factory: {e}"))?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
                 .map_err(|e| format!("DWriteCreateFactory: {e}"))?;
             let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
@@ -157,6 +220,11 @@ impl GfxContext {
                 .map_err(|e| format!("CreateStrokeStyle: {e}"))?;
             Ok(Self {
                 d2d,
+                d2d_device,
+                dxgi_dev,
+                dcomp,
+                dxgi_factory,
+                _d3d: d3d,
                 dwrite,
                 round_stroke,
                 font_cache: HashMap::new(),
@@ -226,45 +294,135 @@ impl GfxContext {
 }
 
 pub struct LayeredSurface {
-    pub rt: ID2D1DCRenderTarget,
-    hdc: HDC,
-    hbmp: HBITMAP,
+    pub rt: ID2D1DeviceContext,
+    dxgi_dev: IDXGIDevice,
+    dcomp: IDCompositionDevice,
+    dxgi_factory: IDXGIFactory2,
+    sc: Option<IDXGISwapChain1>,
+    target: Option<IDCompositionTarget>,
+    visual: Option<IDCompositionVisual>,
+    effect: Option<IDCompositionEffectGroup>,
+    target_bmp: Option<ID2D1Bitmap1>,
     pub width: i32,
     pub height: i32,
+    last_x: i32,
+    last_y: i32,
+    last_w: i32,
+    last_h: i32,
+    last_alpha: u8,
     bitmaps: HashMap<String, ID2D1Bitmap>,
+    pub pills: std::rc::Rc<std::cell::RefCell<Vec<Rect>>>,
 }
 
 impl LayeredSurface {
     pub fn new(gfx: &GfxContext, width: i32, height: i32) -> Result<Self, String> {
         unsafe {
-            let props = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            let rt = gfx
+                .d2d_device
+                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)
+                .map_err(|e| format!("CreateDeviceContext: {e}"))?;
+            rt.SetDpi(96.0, 96.0);
+            Ok(Self {
+                rt,
+                dxgi_dev: gfx.dxgi_dev.clone(),
+                dcomp: gfx.dcomp.clone(),
+                dxgi_factory: gfx.dxgi_factory.clone(),
+                sc: None,
+                target: None,
+                visual: None,
+                effect: None,
+                target_bmp: None,
+                width: width.max(1),
+                height: height.max(1),
+                last_x: i32::MIN,
+                last_y: i32::MIN,
+                last_w: 0,
+                last_h: 0,
+                last_alpha: 255,
+                bitmaps: HashMap::new(),
+                pills: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+            })
+        }
+    }
+
+    /// Binds a DirectComposition visual tree (`topmost = true`) + premultiplied swap chain to `hwnd`.
+    /// This composites cleanly ON TOP of `rf-glass`'s `topmost = false` live refraction layer.
+    pub fn attach_hwnd(&mut self, hwnd: HWND) -> Result<(), String> {
+        if self.sc.is_some() {
+            return Ok(());
+        }
+        unsafe {
+            let desc = DXGI_SWAP_CHAIN_DESC1 {
+                Width: self.width.max(1) as u32,
+                Height: self.height.max(1) as u32,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                BufferCount: 2,
+                Scaling: DXGI_SCALING_STRETCH,
+                SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+                AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                ..Default::default()
+            };
+            let sc = self
+                .dxgi_factory
+                .CreateSwapChainForComposition(&self.dxgi_dev, &desc, None)
+                .map_err(|e| format!("CreateSwapChainForComposition: {e}"))?;
+            let visual = self
+                .dcomp
+                .CreateVisual()
+                .map_err(|e| format!("CreateVisual: {e}"))?;
+            let effect = self
+                .dcomp
+                .CreateEffectGroup()
+                .map_err(|e| format!("CreateEffectGroup: {e}"))?;
+            let _ = effect.SetOpacity2(1.0);
+            let _ = visual.SetEffect(&effect);
+            visual
+                .SetContent(&sc)
+                .map_err(|e| format!("SetContent: {e}"))?;
+            let target = self
+                .dcomp
+                .CreateTargetForHwnd(hwnd, true)
+                .map_err(|e| format!("CreateTargetForHwnd(topmost): {e}"))?;
+            target
+                .SetRoot(&visual)
+                .map_err(|e| format!("SetRoot: {e}"))?;
+            self.sc = Some(sc);
+            self.visual = Some(visual);
+            self.effect = Some(effect);
+            self.target = Some(target);
+            self.bind_backbuffer()?;
+            let _ = self.dcomp.Commit();
+            Ok(())
+        }
+    }
+
+    fn bind_backbuffer(&mut self) -> Result<(), String> {
+        let Some(ref sc) = self.sc else {
+            return Ok(());
+        };
+        unsafe {
+            let surface: IDXGISurface = sc
+                .GetBuffer(0)
+                .map_err(|e| format!("GetBuffer(0): {e}"))?;
+            let props = D2D1_BITMAP_PROPERTIES1 {
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
                     alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                 },
                 dpiX: 96.0,
                 dpiY: 96.0,
-                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                 ..Default::default()
             };
-            let rt = gfx
-                .d2d
-                .CreateDCRenderTarget(&props)
-                .map_err(|e| format!("CreateDCRenderTarget: {e}"))?;
-            let screen_dc = GetDC(None);
-            let hdc = CreateCompatibleDC(screen_dc);
-            let _ = ReleaseDC(None, screen_dc);
-            let hbmp = create_dib(hdc, width.max(1), height.max(1))?;
-            SelectObject(hdc, hbmp);
-            Ok(Self {
-                rt,
-                hdc,
-                hbmp,
-                width: width.max(1),
-                height: height.max(1),
-                bitmaps: HashMap::new(),
-            })
+            let bmp = self
+                .rt
+                .CreateBitmapFromDxgiSurface(&surface, Some(&props))
+                .map_err(|e| format!("CreateBitmapFromDxgiSurface: {e}"))?;
+            self.rt.SetTarget(&bmp);
+            self.target_bmp = Some(bmp);
+            Ok(())
         }
     }
 
@@ -274,13 +432,21 @@ impl LayeredSurface {
         if self.width == w && self.height == h {
             return Ok(());
         }
-        unsafe {
-            let new_bmp = create_dib(self.hdc, w, h)?;
-            let old = SelectObject(self.hdc, new_bmp);
-            let _ = DeleteObject(old);
-            self.hbmp = new_bmp;
-            self.width = w;
-            self.height = h;
+        self.width = w;
+        self.height = h;
+        if let Some(ref sc) = self.sc {
+            unsafe {
+                self.rt.SetTarget(None);
+                self.target_bmp = None;
+                let _ = sc.ResizeBuffers(
+                    2,
+                    w as u32,
+                    h as u32,
+                    DXGI_FORMAT_B8G8R8A8_UNORM,
+                    DXGI_SWAP_CHAIN_FLAG(0),
+                );
+            }
+            self.bind_backbuffer()?;
         }
         Ok(())
     }
@@ -337,26 +503,20 @@ impl LayeredSurface {
             dpiY: 96.0,
         };
         unsafe {
-            self.rt
-                .CreateBitmap(
-                    D2D_SIZE_U { width: w, height: h },
-                    Some(bgra.as_ptr() as *const _),
-                    w * 4,
-                    &props,
-                )
-                .ok()
+            let base: ID2D1RenderTarget = self.rt.cast().ok()?;
+            base.CreateBitmap(
+                windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U { width: w, height: h },
+                Some(bgra.as_ptr() as *const _),
+                w * 4,
+                &props,
+            )
+            .ok()
         }
     }
 
     pub fn begin(&self) {
-        let rc = RECT {
-            left: 0,
-            top: 0,
-            right: self.width,
-            bottom: self.height,
-        };
+        self.pills.borrow_mut().clear();
         unsafe {
-            let _ = self.rt.BindDC(self.hdc, &rc);
             self.rt.BeginDraw();
             self.rt.Clear(Some(&D2D1_COLOR_F {
                 r: 0.0,
@@ -367,79 +527,49 @@ impl LayeredSurface {
         }
     }
 
-    pub fn present_only(
-        &self,
-        hwnd: windows::Win32::Foundation::HWND,
-        x: i32,
-        y: i32,
-        alpha: u8,
-    ) {
+    pub fn present_only(&mut self, hwnd: HWND, x: i32, y: i32, alpha: u8) {
         unsafe {
-            let dst = POINT { x, y };
-            let src = POINT { x: 0, y: 0 };
-            let sz = SIZE {
-                cx: self.width,
-                cy: self.height,
-            };
-            let blend = BLENDFUNCTION {
-                BlendOp: AC_SRC_OVER as u8,
-                BlendFlags: 0,
-                SourceConstantAlpha: alpha,
-                AlphaFormat: AC_SRC_ALPHA as u8,
-            };
-            let _ = UpdateLayeredWindow(
-                hwnd,
-                None,
-                Some(&dst),
-                Some(&sz),
-                self.hdc,
-                Some(&src),
-                COLORREF(0),
-                Some(&blend),
-                ULW_ALPHA,
-            );
+            if self.last_alpha != alpha {
+                self.last_alpha = alpha;
+                if let Some(ref eff) = self.effect {
+                    let _ = eff.SetOpacity2(alpha as f32 / 255.0);
+                    let _ = self.dcomp.Commit();
+                }
+            }
+            if self.last_x != x || self.last_y != y || self.last_w != self.width || self.last_h != self.height {
+                self.last_x = x;
+                self.last_y = y;
+                self.last_w = self.width;
+                self.last_h = self.height;
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    x,
+                    y,
+                    self.width,
+                    self.height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
         }
     }
 
-    pub fn end_and_present(
-        &self,
-        hwnd: windows::Win32::Foundation::HWND,
-        x: i32,
-        y: i32,
-        alpha: u8,
-    ) {
+    pub fn end_and_present(&mut self, hwnd: HWND, x: i32, y: i32, alpha: u8) {
         unsafe {
             let _ = self.rt.EndDraw(None, None);
+            if let Some(ref sc) = self.sc {
+                let _ = sc.Present(0, DXGI_PRESENT(0));
+            }
+            if self.last_alpha != alpha {
+                self.last_alpha = alpha;
+                if let Some(ref eff) = self.effect {
+                    let _ = eff.SetOpacity2(alpha as f32 / 255.0);
+                }
+            }
+            let _ = self.dcomp.Commit();
         }
         self.present_only(hwnd, x, y, alpha);
     }
-}
-
-impl Drop for LayeredSurface {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteObject(self.hbmp);
-            let _ = DeleteDC(self.hdc);
-        }
-    }
-}
-
-unsafe fn create_dib(hdc: HDC, w: i32, h: i32) -> Result<HBITMAP, String> {
-    let bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w,
-            biHeight: -h, // top-down
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-    CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
-        .map_err(|e| format!("CreateDIBSection: {e}"))
 }
 
 // High-level drawing helpers
@@ -455,9 +585,11 @@ pub struct Backdrop {
 }
 
 pub struct Painter<'a> {
-    pub rt: &'a ID2D1DCRenderTarget,
+    pub rt: &'a ID2D1RenderTarget,
     pub gfx: &'a mut GfxContext,
     pub backdrop: Option<Backdrop>,
+    pub live_glass: bool,
+    pub pills: Option<std::rc::Rc<std::cell::RefCell<Vec<Rect>>>>,
 }
 
 impl<'a> Painter<'a> {
@@ -506,8 +638,9 @@ impl<'a> Painter<'a> {
         self.draw_bitmap_rounded_src(&bd.bmp, Rect::new(sx, sy, sx2 - sx, sy2 - sy), r, rad);
     }
 
-    /// Apple Liquid Glass capsule: crystal-clear dark obsidian tint over frosted wallpaper
-    /// refraction, subtle chromatic edge prism glow, razor-sharp Fresnel hairline (zero milky grey!).
+    /// Apple Liquid Glass capsule: when `rf-glass` live refraction is active (`live_glass = true`),
+    /// widgets DO NOT paint fake static wallpaper crops or colored backgrounds — they let the real
+    /// live screen refraction shine through with only a crisp neutral Fresnel rim + specular edge.
     pub fn glass_pill_lit(
         &self,
         r: Rect,
@@ -517,38 +650,44 @@ impl<'a> Painter<'a> {
         hover_mix: f32,
         cursor_x: Option<f32>,
     ) {
+        if let Some(ref list) = self.pills {
+            list.borrow_mut().push(r);
+        }
         let rad = r.h / 2.0;
         let hm = hover_mix.clamp(0.0, 1.0);
-        // Real Gaussian-blurred desktop wallpaper slice aligned to this pill's screen coordinates
-        self.draw_backdrop_slice(r, rad);
-        // Deep crystal-clear dark glass tint (rich, clear, never milky grey!)
-        self.fill_rounded(r, rad, Color::rgba(6, 7, 10, 0.56 + hm * 0.06));
-        // Subtle chromatic corner glow (like real optical glass refraction)
-        self.draw_radial_glow(
-            r,
-            rad,
-            r.x + r.w * 0.14,
-            r.y + r.h * 0.55,
-            r.w * 0.48,
-            r.h * 1.4,
-            glow1.with_alpha(0.20 + hm * 0.12),
-        );
-        self.draw_radial_glow(
-            r,
-            rad,
-            r.x + r.w * 0.86,
-            r.y + r.h * 0.45,
-            r.w * 0.45,
-            r.h * 1.35,
-            glow2.with_alpha(0.16 + hm * 0.10),
-        );
-        // Whisper-thin top optical specular edge (kept tight so glass stays crystal clear!)
+        if !self.live_glass {
+            // Fallback static frosted wallpaper slice when live capture is unavailable
+            self.draw_backdrop_slice(r, rad);
+            self.fill_rounded(r, rad, Color::rgba(6, 7, 10, 0.56 + hm * 0.06));
+            self.draw_radial_glow(
+                r,
+                rad,
+                r.x + r.w * 0.14,
+                r.y + r.h * 0.55,
+                r.w * 0.48,
+                r.h * 1.4,
+                glow1.with_alpha(0.16 + hm * 0.10),
+            );
+            self.draw_radial_glow(
+                r,
+                rad,
+                r.x + r.w * 0.86,
+                r.y + r.h * 0.45,
+                r.w * 0.45,
+                r.h * 1.35,
+                glow2.with_alpha(0.12 + hm * 0.08),
+            );
+        } else if hm > 0.01 {
+            // Pure neutral hover veil over live refracted glass
+            self.fill_rounded(r, rad, Color::rgba(255, 255, 255, hm * 0.06));
+        }
+        // Whisper-thin top optical specular edge
         self.draw_linear_sheen(
             r,
             rad,
             r.y,
             r.y + r.h * 0.28,
-            Color::rgba(255, 255, 255, 0.09 + hm * 0.06),
+            Color::rgba(255, 255, 255, 0.08 + hm * 0.05),
             Color::rgba(255, 255, 255, 0.0),
         );
         // Cursor-reactive liquid spotlight gliding under the mouse
@@ -561,7 +700,7 @@ impl<'a> Painter<'a> {
                     r.y + r.h * 0.35,
                     (r.h * 1.5).max(44.0),
                     r.h * 1.2,
-                    Color::rgba(255, 255, 255, 0.18 * (0.4 + hm * 0.6)),
+                    Color::rgba(255, 255, 255, 0.16 * (0.4 + hm * 0.6)),
                 );
             }
         }
@@ -569,25 +708,26 @@ impl<'a> Painter<'a> {
         self.stroke_rounded(
             Rect::new(r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0),
             (rad - 0.5).max(1.0),
-            Color::rgba(255, 255, 255, 0.24 + hm * 0.22),
+            Color::rgba(255, 255, 255, 0.22 + hm * 0.20),
             1.0,
         );
     }
 
     pub fn glass_panel(&self, r: Rect, rad: f32, _base: Color, glow1: Color, glow2: Color) {
-        // Real Gaussian-blurred desktop wallpaper slice aligned to this panel's screen coordinates
-        self.draw_backdrop_slice(r, rad);
-        // Crystal-clear deep obsidian glass (vivid, rich, transparent — zero muddy grey!)
-        self.fill_rounded(r, rad, Color::rgba(8, 9, 12, 0.72));
-        self.draw_radial_glow(r, rad, r.x + r.w * 0.14, r.y + r.h * 0.16, r.w * 0.85, r.h * 0.55, glow1.with_alpha(0.24));
-        self.draw_radial_glow(r, rad, r.x + r.w * 0.88, r.y + r.h * 0.84, r.w * 0.85, r.h * 0.58, glow2.with_alpha(0.18));
-        // Tight top optical glass edge highlight
+        if !self.live_glass {
+            // Fallback static frosted wallpaper slice when live capture is unavailable
+            self.draw_backdrop_slice(r, rad);
+            self.fill_rounded(r, rad, Color::rgba(8, 9, 12, 0.72));
+            self.draw_radial_glow(r, rad, r.x + r.w * 0.14, r.y + r.h * 0.16, r.w * 0.85, r.h * 0.55, glow1.with_alpha(0.18));
+            self.draw_radial_glow(r, rad, r.x + r.w * 0.88, r.y + r.h * 0.84, r.w * 0.85, r.h * 0.58, glow2.with_alpha(0.14));
+        }
+        // Tight neutral top optical glass edge highlight
         self.draw_linear_sheen(
             r,
             rad,
             r.y,
-            r.y + r.h * 0.12,
-            Color::rgba(255, 255, 255, 0.08),
+            r.y + r.h * 0.10,
+            Color::rgba(255, 255, 255, 0.07),
             Color::rgba(255, 255, 255, 0.0),
         );
         // Razor-sharp Fresnel glass border
@@ -612,8 +752,8 @@ impl<'a> Painter<'a> {
                 return;
             };
             let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                startPoint: D2D_POINT_2F { x: r.x, y: y0 },
-                endPoint: D2D_POINT_2F { x: r.x, y: y1.max(y0 + 1.0) },
+                startPoint: pt(r.x, y0),
+                endPoint: pt(r.x, y1.max(y0 + 1.0)),
             };
             let Ok(brush): Result<ID2D1LinearGradientBrush, _> =
                 self.rt.CreateLinearGradientBrush(&props, None, &coll)
@@ -657,8 +797,8 @@ impl<'a> Painter<'a> {
                 return;
             };
             let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
-                center: D2D_POINT_2F { x: cx, y: cy },
-                gradientOriginOffset: D2D_POINT_2F { x: 0.0, y: 0.0 },
+                center: pt(cx, cy),
+                gradientOriginOffset: pt(0.0, 0.0),
                 radiusX: rx.max(1.0),
                 radiusY: ry.max(1.0),
             };
@@ -678,7 +818,7 @@ impl<'a> Painter<'a> {
 
     pub fn fill_circle(&self, cx: f32, cy: f32, r: f32, c: Color) {
         let el = D2D1_ELLIPSE {
-            point: D2D_POINT_2F { x: cx, y: cy },
+            point: pt(cx, cy),
             radiusX: r,
             radiusY: r,
         };
@@ -688,7 +828,7 @@ impl<'a> Painter<'a> {
 
     pub fn stroke_circle(&self, cx: f32, cy: f32, r: f32, c: Color, width: f32) {
         let el = D2D1_ELLIPSE {
-            point: D2D_POINT_2F { x: cx, y: cy },
+            point: pt(cx, cy),
             radiusX: r,
             radiusY: r,
         };
@@ -709,14 +849,8 @@ impl<'a> Painter<'a> {
         let start = -PI / 2.0;
         let sweep = (p / 100.0) * 2.0 * PI;
         let end = start + sweep;
-        let p0 = D2D_POINT_2F {
-            x: cx + r * start.cos(),
-            y: cy + r * start.sin(),
-        };
-        let p1 = D2D_POINT_2F {
-            x: cx + r * end.cos(),
-            y: cy + r * end.sin(),
-        };
+        let p0 = pt(cx + r * start.cos(), cy + r * start.sin());
+        let p1 = pt(cx + r * end.cos(), cy + r * end.sin());
         unsafe {
             let Ok(geom) = self.gfx.d2d.CreatePathGeometry() else {
                 return;
@@ -749,13 +883,7 @@ impl<'a> Painter<'a> {
     pub fn line(&self, x0: f32, y0: f32, x1: f32, y1: f32, c: Color, width: f32) {
         let b = self.brush(c);
         unsafe {
-            self.rt.DrawLine(
-                D2D_POINT_2F { x: x0, y: y0 },
-                D2D_POINT_2F { x: x1, y: y1 },
-                &b,
-                width,
-                &self.gfx.round_stroke,
-            );
+            self.rt.DrawLine(pt(x0, y0), pt(x1, y1), &b, width, &self.gfx.round_stroke);
         }
     }
 
@@ -766,30 +894,24 @@ impl<'a> Painter<'a> {
             vec![0.0, *data.first().unwrap_or(&0.0)]
         };
         let mv = max_val.max(1.0);
-        let coords: Vec<D2D_POINT_2F> = pts
+        let coords: Vec<Vector2> = pts
             .iter()
             .enumerate()
             .map(|(i, v)| {
                 let x = r.x + (i as f32 / (pts.len() - 1).max(1) as f32) * r.w;
                 let y = r.y + r.h - (v.clamp(0.0, mv) / mv) * (r.h - 4.0) - 2.0;
-                D2D_POINT_2F { x, y }
+                pt(x, y)
             })
             .collect();
         unsafe {
             if fill_c.a > 0.001 {
                 if let Ok(geom) = self.gfx.d2d.CreatePathGeometry() {
                     if let Ok(sink) = geom.Open() {
-                        sink.BeginFigure(
-                            D2D_POINT_2F { x: r.x, y: r.y + r.h },
-                            D2D1_FIGURE_BEGIN_FILLED,
-                        );
-                        for pt in &coords {
-                            sink.AddLine(*pt);
+                        sink.BeginFigure(pt(r.x, r.y + r.h), D2D1_FIGURE_BEGIN_FILLED);
+                        for p in &coords {
+                            sink.AddLine(*p);
                         }
-                        sink.AddLine(D2D_POINT_2F {
-                            x: r.x + r.w,
-                            y: r.y + r.h,
-                        });
+                        sink.AddLine(pt(r.x + r.w, r.y + r.h));
                         sink.EndFigure(D2D1_FIGURE_END_CLOSED);
                         let _ = sink.Close();
                         let fb = self.brush(fill_c);
@@ -849,7 +971,7 @@ impl<'a> Painter<'a> {
             let _ = layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             let b = self.brush(c);
             self.rt.DrawTextLayout(
-                D2D_POINT_2F { x, y },
+                pt(x, y),
                 &layout,
                 &b,
                 windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE,
@@ -887,7 +1009,7 @@ impl<'a> Painter<'a> {
             });
             let b = self.brush(c);
             self.rt.DrawTextLayout(
-                D2D_POINT_2F { x: r.x, y: r.y },
+                pt(r.x, r.y),
                 &layout,
                 &b,
                 windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
@@ -923,7 +1045,7 @@ impl<'a> Painter<'a> {
                         contentBounds: dst.to_d2d(),
                         geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
                         maskAntialiasMode: windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                        maskTransform: windows::Foundation::Numerics::Matrix3x2::identity(),
+                        maskTransform: Matrix3x2::identity(),
                         opacity: 1.0,
                         opacityBrush: std::mem::ManuallyDrop::new(None),
                         layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS_NONE,
@@ -966,7 +1088,7 @@ impl<'a> Painter<'a> {
                         contentBounds: r.to_d2d(),
                         geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
                         maskAntialiasMode: windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                        maskTransform: windows::Foundation::Numerics::Matrix3x2::identity(),
+                        maskTransform: Matrix3x2::identity(),
                         opacity: 1.0,
                         opacityBrush: std::mem::ManuallyDrop::new(None),
                         layerOptions: windows::Win32::Graphics::Direct2D::D2D1_LAYER_OPTIONS_NONE,
@@ -1083,9 +1205,9 @@ impl<'a> Painter<'a> {
                     let x0 = cx - s * 0.24;
                     let x1 = cx + s * 0.34;
                     let h = s * 0.36;
-                    sink.BeginFigure(D2D_POINT_2F { x: x0, y: cy - h }, D2D1_FIGURE_BEGIN_FILLED);
-                    sink.AddLine(D2D_POINT_2F { x: x1, y: cy });
-                    sink.AddLine(D2D_POINT_2F { x: x0, y: cy + h });
+                    sink.BeginFigure(pt(x0, cy - h), D2D1_FIGURE_BEGIN_FILLED);
+                    sink.AddLine(pt(x1, cy));
+                    sink.AddLine(pt(x0, cy + h));
                     sink.EndFigure(D2D1_FIGURE_END_CLOSED);
                     let _ = sink.Close();
                     let b = self.brush(c);
@@ -1118,14 +1240,8 @@ impl<'a> Painter<'a> {
     pub fn icon_wifi(&self, cx: f32, cy: f32, s: f32, c: Color) {
         self.fill_circle(cx, cy + s * 0.28, 1.5, c);
         for rad in [s * 0.22, s * 0.42] {
-            let p0 = D2D_POINT_2F {
-                x: cx - rad * 0.72,
-                y: cy + s * 0.28 - rad * 0.7,
-            };
-            let p1 = D2D_POINT_2F {
-                x: cx + rad * 0.72,
-                y: cy + s * 0.28 - rad * 0.7,
-            };
+            let p0 = pt(cx - rad * 0.72, cy + s * 0.28 - rad * 0.7);
+            let p1 = pt(cx + rad * 0.72, cy + s * 0.28 - rad * 0.7);
             unsafe {
                 if let Ok(geom) = self.gfx.d2d.CreatePathGeometry() {
                     if let Ok(sink) = geom.Open() {

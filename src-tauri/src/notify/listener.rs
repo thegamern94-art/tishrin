@@ -21,7 +21,7 @@ pub fn poll_windows_notifications() -> Vec<NotificationItem> {
     let access = listener
         .RequestAccessAsync()
         .ok()
-        .and_then(|op| op.get().ok())
+        .and_then(|op| op.join().ok())
         .unwrap_or(UserNotificationListenerAccessStatus::Unspecified);
     if access != UserNotificationListenerAccessStatus::Allowed {
         return Vec::new();
@@ -30,7 +30,7 @@ pub fn poll_windows_notifications() -> Vec<NotificationItem> {
     let Ok(op) = listener.GetNotificationsAsync(NotificationKinds::Toast) else {
         return Vec::new();
     };
-    let Ok(list) = op.get() else {
+    let Ok(list) = op.join() else {
         return Vec::new();
     };
 

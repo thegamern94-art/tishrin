@@ -187,7 +187,7 @@ fn set_taskbars_visible(visible: bool) {
         }
         let mut prev: HWND = HWND::default();
         loop {
-            match FindWindowExW(HWND::default(), prev, w!("Shell_SecondaryTrayWnd"), None) {
+            match FindWindowExW(Some(HWND::default()), Some(prev), w!("Shell_SecondaryTrayWnd"), None) {
                 Ok(hwnd) if !hwnd.is_invalid() => {
                     let _ = ShowWindow(hwnd, cmd);
                     prev = hwnd;
@@ -282,7 +282,7 @@ pub fn register_appbar(hwnd_raw: isize, position: &str, height_px: i32) {
         let h = (abd.rc.bottom - abd.rc.top).max(height_px);
         let _ = SetWindowPos(
             hwnd,
-            HWND_TOPMOST,
+            Some(HWND_TOPMOST),
             abd.rc.left,
             abd.rc.top,
             w,
@@ -304,7 +304,7 @@ pub fn force_bar_bounds(hwnd_raw: isize, position: &str, height_px: i32) {
         let y = if position == "bottom" { screen_h - height_px } else { 0 };
         let _ = SetWindowPos(
             hwnd,
-            HWND_TOPMOST,
+            Some(HWND_TOPMOST),
             0,
             y,
             screen_w,

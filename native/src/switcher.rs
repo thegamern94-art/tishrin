@@ -75,13 +75,20 @@ impl SwitcherView {
             })
         });
 
+        let live_glass = !matches!(
+            rf_glass::state(hwnd.0 as isize),
+            rf_glass::GlassState::Off | rf_glass::GlassState::Failed(_)
+        );
         self.surface.begin();
-        let rt = self.surface.rt.clone();
+        let rt: windows::Win32::Graphics::Direct2D::ID2D1RenderTarget =
+            windows_core::Interface::cast(&self.surface.rt).expect("cast to ID2D1RenderTarget");
         {
             let mut p = Painter {
                 rt: &rt,
                 gfx,
                 backdrop,
+                live_glass,
+                pills: None,
             };
             p.glass_panel(Rect::new(0.0, 0.0, total_w, total_h), 22.0, base, accent, accent2);
             for (i, w) in self.windows.iter().enumerate() {

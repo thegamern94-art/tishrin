@@ -94,21 +94,21 @@ fn query_thermal_zones() -> Vec<(String, f32)> {
     use windows::Win32::System::Performance::{
         PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
         PdhGetFormattedCounterArrayW, PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W,
-        PDH_FMT_DOUBLE,
+        PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
     };
 
     const PDH_MORE_DATA: u32 = 0x8000_07D2;
 
     let mut out = Vec::new();
     unsafe {
-        let mut query: isize = 0;
+        let mut query = PDH_HQUERY::default();
         if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
             return out;
         }
         let path: Vec<u16> = "\\Thermal Zone Information(*)\\High Precision Temperature\0"
             .encode_utf16()
             .collect();
-        let mut counter: isize = 0;
+        let mut counter = PDH_HCOUNTER::default();
         if PdhAddEnglishCounterW(query, PCWSTR(path.as_ptr()), 0, &mut counter) != 0 {
             let _ = PdhCloseQuery(query);
             return out;

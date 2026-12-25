@@ -141,12 +141,19 @@ impl BtPopupView {
         let r = Rect::new(0.0, 0.0, w, h);
 
         self.surface.begin();
-        let rt = self.surface.rt.clone();
+        let live_glass = !matches!(
+            rf_glass::state(hwnd.0 as isize),
+            rf_glass::GlassState::Off | rf_glass::GlassState::Failed(_)
+        );
+        let rt: windows::Win32::Graphics::Direct2D::ID2D1RenderTarget =
+            windows_core::Interface::cast(&self.surface.rt).expect("cast to ID2D1RenderTarget");
         {
             let mut p = Painter {
                 rt: &rt,
                 gfx,
                 backdrop,
+                live_glass,
+                pills: None,
             };
             let is_ps5 = dev.category == "controller_ps5";
             let is_xbox = dev.category == "controller_xbox";
@@ -288,6 +295,13 @@ impl BtPopupView {
         }
 
         self.surface.end_and_present(hwnd, px, py, alpha);
+        rf_glass::set_effects(
+            hwnd.0 as isize,
+            rf_glass::GlassEffects {
+                opacity: eased,
+                ..Default::default()
+            },
+        );
         true
     }
 }

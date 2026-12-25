@@ -64,7 +64,7 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
                     keybd_event(SENTINEL_MASK_VK, 0, KEYEVENTF_KEYUP, 0);
                     let hwnd = TARGET_HWND.load(Ordering::SeqCst);
                     if hwnd != 0 {
-                        let _ = PostMessageW(HWND(hwnd as *mut _), WM_APP_OPEN_SEARCH, WPARAM(0), LPARAM(0));
+                        let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP_OPEN_SEARCH, WPARAM(0), LPARAM(0));
                     }
                 }
             }
@@ -76,7 +76,7 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
             if alt {
                 let hwnd = TARGET_HWND.load(Ordering::SeqCst);
                 if hwnd != 0 {
-                    let _ = PostMessageW(HWND(hwnd as *mut _), WM_APP_TOGGLE_SWITCHER, WPARAM(0), LPARAM(0));
+                    let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP_TOGGLE_SWITCHER, WPARAM(0), LPARAM(0));
                     return LRESULT(1);
                 }
             }

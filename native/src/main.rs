@@ -92,12 +92,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_BACK, VK_DOWN,
     VK_ESCAPE, VK_RETURN, VK_UP,
 };
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, LoadCursorW, PostQuitMessage,
-    RegisterClassW, SetForegroundWindow, SetTimer, ShowWindow, TranslateMessage, CW_USEDEFAULT,
-    IDC_ARROW, MSG, SW_HIDE, SW_SHOW, SW_SHOWNA, WM_ACTIVATE, WM_CHAR, WM_DESTROY, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+    CW_USEDEFAULT, IDC_ARROW, MSG, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW, SW_SHOWNA,
+    WM_ACTIVATE, WM_CHAR, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 const WM_MOUSEWHEEL_MSG: u32 = 0x020A;
@@ -107,6 +109,12 @@ const WM_MOUSEWHEEL_MSG: u32 = 0x020A;
 extern "system" {
     fn timeBeginPeriod(uPeriod: u32) -> u32;
     fn timeEndPeriod(uPeriod: u32) -> u32;
+}
+
+struct GlassIsland {
+    hwnd: HWND,
+    rect: (i32, i32, i32, i32),
+    shown: bool,
 }
 
 struct UiHost {
@@ -120,6 +128,8 @@ struct UiHost {
     panel_hwnd: HWND,
     switcher_hwnd: HWND,
     bt_hwnd: HWND,
+    glass_islands: Vec<GlassIsland>,
+    last_bar_pills: Vec<(i32, i32, i32, i32)>,
     screen_w: i32,
     screen_h: i32,
     last_frame: std::time::Instant,
@@ -128,6 +138,144 @@ struct UiHost {
     panel_refresh_accum: f32,
     fullscreen_accum: f32,
     fullscreen_hidden: bool,
+}
+
+unsafe extern "system" fn island_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+fn sync_bar_glass_islands(h: &mut UiHost, bx: i32, by: i32) {
+    let rects: Vec<(i32, i32, i32, i32)> = h
+        .bar
+        .surface
+        .pills
+        .borrow()
+        .iter()
+        .take(20)
+        .map(|r| (bx + r.x.round() as i32, by + r.y.round() as i32, r.w.round().max(1.0) as i32, r.h.round().max(1.0) as i32))
+        .collect();
+
+    if h.fullscreen_hidden {
+        for isl in &mut h.glass_islands {
+            if isl.shown {
+                unsafe {
+                    let _ = ShowWindow(isl.hwnd, SW_HIDE);
+                }
+                isl.shown = false;
+            }
+        }
+        return;
+    }
+
+    if rects == h.last_bar_pills {
+        return;
+    }
+    h.last_bar_pills = rects.clone();
+
+    unsafe {
+        // 1. Update bar_hwnd hit-test region so transparent gaps between pills are click-through
+        let region = CreateRectRgn(0, 0, 0, 0);
+        for &(sx, sy, sw, sh) in &rects {
+            let lx = sx - bx;
+            let ly = sy - by;
+            let pr = CreateRoundRectRgn(lx, ly, lx + sw + 1, ly + sh + 1, sh, sh);
+            let _ = CombineRgn(Some(region), Some(region), Some(pr), RGN_OR);
+            let _ = DeleteObject(pr.into());
+        }
+        let _ = SetWindowRgn(h.bar_hwnd, Some(region), true);
+
+        // 2. Grow click-through rf-glass island pool right behind bar_hwnd
+        let hinst = GetModuleHandleW(None).unwrap();
+        let isl_cls = w!("TishrinGlassIsland");
+        while h.glass_islands.len() < rects.len() {
+            let hwnd = CreateWindowExW(
+                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                isl_cls,
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                Some(hinst.into()),
+                None,
+            )
+            .expect("glass island hwnd");
+            let id = hwnd.0 as isize;
+            rf_glass::set_rim_cap(id, Some(10.0));
+            rf_glass::attach_with(
+                id,
+                rf_glass::GlassOptions {
+                    dark: true,
+                    radius_px: Some(16.0),
+                    cut_corners: true,
+                    shape: None,
+                    shadow: None,
+                },
+            );
+            h.glass_islands.push(GlassIsland {
+                hwnd,
+                rect: (0, 0, 10, 10),
+                shown: false,
+            });
+        }
+
+        // 3. Position active islands immediately behind bar_hwnd in z-order; hide unused slots
+        let mut any_failed = false;
+        for (i, isl) in h.glass_islands.iter_mut().enumerate() {
+            if let Some(&r) = rects.get(i) {
+                let id = isl.hwnd.0 as isize;
+                if matches!(rf_glass::state(id), rf_glass::GlassState::Failed(_)) {
+                    any_failed = true;
+                }
+                if isl.rect != r || !isl.shown {
+                    let radius = r.3 as f32 / 2.0;
+                    let _ = SetWindowPos(
+                        isl.hwnd,
+                        Some(h.bar_hwnd),
+                        r.0,
+                        r.1,
+                        r.2,
+                        r.3,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                    rf_glass::set_options(
+                        id,
+                        rf_glass::GlassOptions {
+                            dark: true,
+                            radius_px: Some(radius),
+                            cut_corners: true,
+                            shape: None,
+                            shadow: None,
+                        },
+                    );
+                    isl.rect = r;
+                    isl.shown = true;
+                }
+            } else if isl.shown {
+                let _ = ShowWindow(isl.hwnd, SW_HIDE);
+                isl.shown = false;
+            }
+        }
+        h.bar.live_glass = !any_failed;
+    }
+}
+
+fn detach_all_glass(h: &UiHost) {
+    rf_glass::detach(h.panel_hwnd.0 as isize);
+    rf_glass::detach(h.switcher_hwnd.0 as isize);
+    rf_glass::detach(h.bt_hwnd.0 as isize);
+    rf_glass::exclude_from_capture(h.bar_hwnd.0 as isize, false);
+    for isl in &h.glass_islands {
+        rf_glass::detach(isl.hwnd.0 as isize);
+    }
 }
 
 thread_local! {
@@ -173,11 +321,11 @@ fn main() {
     let state = AppState::new(rt.handle().clone());
 
     let (sw, sh) = win32::taskbar::primary_screen_size();
-    let gfx = GfxContext::new().expect("Direct2D/DirectWrite init");
-    let bar_view = BarView::new(&gfx, sw).expect("bar surface");
-    let panel_view = PanelView::new(&gfx).expect("panel surface");
-    let switcher_view = SwitcherView::new(&gfx).expect("switcher surface");
-    let bt_view = BtPopupView::new(&gfx).expect("bt popup surface");
+    let gfx = GfxContext::new().expect("Direct2D/DirectWrite/DirectComposition init");
+    let mut bar_view = BarView::new(&gfx, sw).expect("bar surface");
+    let mut panel_view = PanelView::new(&gfx).expect("panel surface");
+    let mut switcher_view = SwitcherView::new(&gfx).expect("switcher surface");
+    let mut bt_view = BtPopupView::new(&gfx).expect("bt popup surface");
 
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap();
@@ -187,6 +335,7 @@ fn main() {
         let panel_cls = w!("TishrinNativePanel");
         let sw_cls = w!("TishrinNativeSwitcher");
         let bt_cls = w!("TishrinNativeBtPopup");
+        let isl_cls = w!("TishrinGlassIsland");
 
         let _ = RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(bar_wndproc),
@@ -216,9 +365,16 @@ fn main() {
             lpszClassName: bt_cls,
             ..Default::default()
         });
+        let _ = RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(island_wndproc),
+            hInstance: hinst.into(),
+            hCursor: cursor,
+            lpszClassName: isl_cls,
+            ..Default::default()
+        });
 
         let bar_hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             bar_cls,
             w!("Tishrin Bar"),
             WS_POPUP,
@@ -228,13 +384,13 @@ fn main() {
             BAR_HEIGHT,
             None,
             None,
-            hinst,
+            Some(hinst.into()),
             None,
         )
         .expect("bar hwnd");
 
         let panel_hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             panel_cls,
             w!("Tishrin Panel"),
             WS_POPUP,
@@ -244,13 +400,13 @@ fn main() {
             480,
             None,
             None,
-            hinst,
+            Some(hinst.into()),
             None,
         )
         .expect("panel hwnd");
 
         let switcher_hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
             sw_cls,
             w!("Tishrin Switcher"),
             WS_POPUP,
@@ -260,13 +416,13 @@ fn main() {
             160,
             None,
             None,
-            hinst,
+            Some(hinst.into()),
             None,
         )
         .expect("switcher hwnd");
 
         let bt_hwnd = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             bt_cls,
             w!("Tishrin Bluetooth"),
             WS_POPUP,
@@ -276,10 +432,61 @@ fn main() {
             BT_POPUP_H,
             None,
             None,
-            hinst,
+            Some(hinst.into()),
             None,
         )
         .expect("bt popup hwnd");
+
+        // Bind DirectComposition topmost=true visual trees for crisp UI over rf-glass
+        bar_view.surface.attach_hwnd(bar_hwnd).expect("bar dcomp");
+        panel_view.surface.attach_hwnd(panel_hwnd).expect("panel dcomp");
+        switcher_view.surface.attach_hwnd(switcher_hwnd).expect("switcher dcomp");
+        bt_view.surface.attach_hwnd(bt_hwnd).expect("bt dcomp");
+        bar_view.live_glass = true;
+
+        // Configure HyperGlass (rf-glass): crystal-clear live optical refraction matching real background
+        rf_glass::set_look(rf_glass::LookParams {
+            frost: 46.0,
+            tint: 44.0,
+            refraction: 72.0,
+            saturation: 66.0,
+        });
+        // Keep bar icons/text out of capture so glass islands never refract their own text
+        rf_glass::exclude_from_capture(bar_hwnd.0 as isize, true);
+        // Attach live refraction to panel, Alt+Tab switcher, and Bluetooth/controller popup
+        rf_glass::set_rim_cap(panel_hwnd.0 as isize, Some(22.0));
+        rf_glass::attach_with(
+            panel_hwnd.0 as isize,
+            rf_glass::GlassOptions {
+                dark: true,
+                radius_px: Some(22.0),
+                cut_corners: true,
+                shape: None,
+                shadow: None,
+            },
+        );
+        rf_glass::set_rim_cap(switcher_hwnd.0 as isize, Some(22.0));
+        rf_glass::attach_with(
+            switcher_hwnd.0 as isize,
+            rf_glass::GlassOptions {
+                dark: true,
+                radius_px: Some(22.0),
+                cut_corners: true,
+                shape: None,
+                shadow: None,
+            },
+        );
+        rf_glass::set_rim_cap(bt_hwnd.0 as isize, Some(18.0));
+        rf_glass::attach_with(
+            bt_hwnd.0 as isize,
+            rf_glass::GlassOptions {
+                dark: true,
+                radius_px: Some(28.0),
+                cut_corners: true,
+                shape: None,
+                shadow: None,
+            },
+        );
 
         {
             let mut d = state.data.lock().unwrap();
@@ -305,7 +512,7 @@ fn main() {
         let _ = timeBeginPeriod(1);
         let _ = ShowWindow(bar_hwnd, SW_SHOW);
         // 8 ms tick (~120 FPS with timeBeginPeriod(1)) driven by real Instant dt
-        let _ = SetTimer(bar_hwnd, 1, 8, None);
+        let _ = SetTimer(Some(bar_hwnd), 1, 8, None);
 
         HOST.with(|cell| {
             *cell.borrow_mut() = Some(UiHost {
@@ -319,6 +526,8 @@ fn main() {
                 panel_hwnd,
                 switcher_hwnd,
                 bt_hwnd,
+                glass_islands: Vec::new(),
+                last_bar_pills: Vec::new(),
                 screen_w: sw,
                 screen_h: sh,
                 last_frame: std::time::Instant::now(),
@@ -350,6 +559,7 @@ fn render_bar() {
         if let Some(h) = cell.borrow_mut().as_mut() {
             let (bx, by) = bar_position_xy(&h.state, h.screen_h);
             h.bar.render(h.bar_hwnd, &mut h.gfx, &h.state, bx, by, h.screen_w);
+            sync_bar_glass_islands(h, bx, by);
         }
     });
 }
@@ -458,6 +668,11 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             LRESULT(0)
         }
         WM_APP_QUIT => {
+            HOST.with(|cell| {
+                if let Some(h) = cell.borrow().as_ref() {
+                    detach_all_glass(h);
+                }
+            });
             restore_taskbar_safe();
             PostQuitMessage(0);
             LRESULT(0)
@@ -567,6 +782,13 @@ unsafe extern "system" fn bar_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             }
             if let Some((hwnd, hide)) = fs_change {
                 let _ = ShowWindow(hwnd, if hide { SW_HIDE } else { SW_SHOWNA });
+                HOST.with(|cell| {
+                    if let Some(h) = cell.borrow_mut().as_mut() {
+                        h.last_bar_pills.clear();
+                        let (bx, by) = bar_position_xy(&h.state, h.screen_h);
+                        sync_bar_glass_islands(h, bx, by);
+                    }
+                });
             }
             if let Some((hwnd, show)) = bt_vis_change {
                 let _ = ShowWindow(hwnd, if show { SW_SHOWNA } else { SW_HIDE });
