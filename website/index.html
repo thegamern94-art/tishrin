@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tishrīn — Free Open-Source Liquid Glass Taskbar for Windows 11</title>
+  <meta name="description" content="Tishrīn is a free, open-source (MIT), ~28 MB pure-Rust floating taskbar, Start Search, live Alt+Tab, and 28 real widgets for Windows 11 with real-time rf-glass optical refraction.">
+  <link rel="icon" href="assets/tishrin-mark.png" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="nav" aria-label="Primary navigation">
+    <a class="brand" href="#top">
+      <img src="assets/tishrin-mark.png" alt="Tishrīn logo mark">
+      <span>Tishrīn</span>
+    </a>
+    <nav class="nav-links">
+      <a href="#meet">Meet</a>
+      <a href="#story">Why</a>
+      <a href="#features">Features</a>
+      <a href="#widgets">Widgets</a>
+      <a href="#compare">Compare</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <a class="btn btn-primary" href="https://github.com/thegamern94-art/tishrin/releases/latest" target="_blank" rel="noreferrer">Download Free</a>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="badge"><span class="badge-dot"></span>v2.0.0-beta.8 · Free &amp; MIT Open Source · ~28 MB RAM</div>
+        <h1>Windows 11, reimagined as <span>liquid glass</span>.</h1>
+        <p class="hero-sub">
+          A pure-Rust floating taskbar, instant Start Search, live Alt+Tab, Bluetooth &amp; controller popups, a Pixar-style living mascot, and <strong>28 real widgets</strong> — powered by live <code>rf-glass</code> optical refraction.
+        </p>
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href="https://github.com/thegamern94-art/tishrin/releases/latest" target="_blank" rel="noreferrer">Download Tishrīn Free</a>
+          <a class="btn btn-ghost" href="https://github.com/thegamern94-art/tishrin" target="_blank" rel="noreferrer">View Source on GitHub</a>
+        </div>
+        <div class="hero-meta">
+          <span>6.3 MB single .exe</span>
+          <span>0 WebView2 · 0 Chromium</span>
+          <span>Auto-hides over games</span>
+          <span>No account · No telemetry</span>
+        </div>
+
+        <!-- Live Interactive Desktop Demo Stage (#meet) -->
+        <div class="stage-wrap" id="meet">
+          <div class="desktop-stage" id="desktop-stage" aria-label="Interactive Tishrīn demo preview">
+            <!-- Faux background window so users see live glass refraction immediately -->
+            <div class="bg-app-mock" aria-hidden="true">
+              <div>
+                <div class="bg-side-item accent-bar"></div>
+                <div class="bg-side-item"></div>
+                <div class="bg-side-item" style="width:64%"></div>
+                <div class="bg-side-item" style="width:82%"></div>
+                <div class="bg-side-item" style="width:55%"></div>
+              </div>
+              <div>
+                <div class="bg-main-block"></div>
+                <div class="bg-lines">
+                  <span style="width:88%"></span>
+                  <span style="width:72%"></span>
+                  <span style="width:94%"></span>
+                  <span style="width:60%"></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Simulated Tishrīn Top Bar -->
+            <div class="demo-bar">
+              <div class="demo-group">
+                <button class="glass-pill hide-md" data-chapter="home" type="button">🧠 38% <span class="muted">11.4 GB</span></button>
+                <button class="glass-pill hide-md" data-chapter="home" type="button">CPU 18%</button>
+                <button class="glass-pill hide-md" data-chapter="home" type="button">GPU 12%</button>
+                <button class="glass-pill hide-md" data-chapter="home" type="button">CPU 46° · GPU 38°</button>
+              </div>
+
+              <button class="glass-pill center" id="demo-center-pill" data-chapter="rest" type="button" aria-label="Tishrīn center pill">
+                <!-- Live cursor-tracking SVG mascot injected by app.js -->
+                <svg class="mascot-svg" id="hero-mascot" viewBox="0 0 100 62" aria-hidden="true"></svg>
+                <span id="center-pill-text">25 Fri  12:40 PM</span>
+                <span class="eq" id="center-pill-eq" hidden><i></i><i></i><i></i></span>
+              </button>
+
+              <div class="demo-group">
+                <div class="glass-pill dock-pill hide-md" aria-label="Simulated app dock">
+                  <span class="dock-icon" title="Files">📁</span>
+                  <span class="dock-icon" title="Browser">🌐</span>
+                  <span class="dock-icon" title="Code">💻</span>
+                  <span class="dock-icon" title="Music">🎵</span>
+                </div>
+                <button class="glass-pill" data-chapter="search" type="button" aria-label="Search demo">🔍</button>
+                <button class="glass-pill" data-chapter="quick" type="button" aria-label="Quick controls demo">🎚️</button>
+              </div>
+            </div>
+
+            <!-- Dynamic Panel Preview Slot -->
+            <div class="demo-panel-slot" id="demo-panel-slot"></div>
+          </div>
+
+          <div class="stage-controls">
+            <div class="chapters" role="tablist" aria-label="Demo chapters">
+              <button class="chap-btn active" data-chapter="rest" type="button">At rest</button>
+              <button class="chap-btn" data-chapter="music" type="button">Music + lyrics</button>
+              <button class="chap-btn" data-chapter="home" type="button">Home panel</button>
+              <button class="chap-btn" data-chapter="search" type="button">Search + math</button>
+              <button class="chap-btn" data-chapter="alttab" type="button">Alt+Tab</button>
+              <button class="chap-btn" data-chapter="quick" type="button">Quick Controls</button>
+              <button class="chap-btn" data-chapter="devices" type="button">Earbuds / Gamepad</button>
+            </div>
+            <div class="wp-swatches" aria-label="Wallpaper palette swatches">
+              <span>Theme:</span>
+              <button class="swatch active" data-theme="dusk" title="Terracotta Dusk" style="background:linear-gradient(135deg,#d96b43,#2d1b18)" type="button"></button>
+              <button class="swatch" data-theme="ocean" title="Coastal Mist" style="background:linear-gradient(135deg,#38bdf8,#0f2942)" type="button"></button>
+              <button class="swatch" data-theme="pine" title="Midnight Pine" style="background:linear-gradient(135deg,#34d399,#0d261f)" type="button"></button>
+              <button class="swatch" data-theme="gold" title="Alpine Gold" style="background:linear-gradient(135deg,#f59e0b,#2c2110)" type="button"></button>
+              <button class="swatch" data-theme="violet" title="Obsidian Aurora" style="background:linear-gradient(135deg,#a78bfa,#1b1633)" type="button"></button>
+            </div>
+          </div>
+          <p class="p-dim" style="text-align:center;margin-top:10px;">
+            Interactive preview uses <strong>sample data only</strong> — hover the dock icons, move your mouse near the Tishrīn mascot, try typing <code>18% of 240</code> in Search, or switch wallpaper palettes above.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Story Section -->
+    <section id="story">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow">Why Tishrīn Exists</div>
+          <h2>Cool desktop software shouldn't be paywalled or bloated.</h2>
+          <p>Built from scratch in pure Rust on Win32, Direct2D, DirectComposition, and MIT-licensed <code>rf-glass</code>.</p>
+        </div>
+        <div class="story-grid">
+          <div class="story-step">
+            <strong>Your wallpaper is art.</strong>
+            <span class="p-muted">Tishrīn pulls real dominant hues from Wallhaven or your active desktop wallpaper and harmonizes every control.</span>
+          </div>
+          <div class="story-step">
+            <strong>Windows 11 isn't.</strong>
+            <span class="p-muted">Cluttered taskbar, slow search, flat menus. Replace what gets in your way and restore it cleanly on exit.</span>
+          </div>
+          <div class="story-step">
+            <strong>Heavy shells waste RAM.</strong>
+            <span class="p-muted">Electron and WebView2 shells regularly burn 250–500 MB. Tishrīn runs around ~28–40 MB with zero Chromium.</span>
+          </div>
+          <div class="story-step highlight">
+            <strong>Free forever. Open source.</strong>
+            <span class="p-muted">MIT license, no license checks, no account, no offline lockouts, and built-in GitHub Releases auto-updates.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Feature Deep Dives (Privacy-safe visual mockups) -->
+    <section id="features">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow">Built 1:1 for Daily Flow</div>
+          <h2>Everything you touch fifty times a day, refined.</h2>
+          <p>Every panel below is rendered with fictional sample data — zero personal PC information.</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feat-card">
+            <div class="feat-preview">
+              <div class="p-card" style="background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.22);backdrop-filter:blur(12px)">
+                <div class="p-row"><strong style="font-size:13px">rf-glass Live Refraction</strong><span class="p-chip active">Active</span></div>
+                <p class="p-dim" style="margin:6px 0 0">Windows.Graphics.Capture + HLSL lens shaders bend real pixels behind every island and panel.</p>
+              </div>
+              <div class="p-dim" style="text-align:center">No static wallpaper crops · No fake widget colors</div>
+            </div>
+            <h3>True Liquid Glass</h3>
+            <p>Vendored MIT <code>rf-glass</code> runs alongside a DirectComposition <code>topmost</code> UI layer, with automatic fallback if capture is unavailable.</p>
+          </article>
+
+          <article class="feat-card" id="mascot-card">
+            <div class="feat-preview" style="align-items:center">
+              <svg class="mascot-svg big" id="feature-mascot" viewBox="0 0 100 62" aria-label="Interactive Tishrīn mascot"></svg>
+              <span class="p-dim">Hover to wink-hop · tracks your cursor live</span>
+            </div>
+            <h3>120 FPS Pixar-Style Mascot</h3>
+            <p>Sculpted 3D terracotta <strong>ت</strong> + leaf silhouette with volume-preserving squash &amp; stretch, spring leaf physics, blinks, giggles, music groove, and sleepy yawns.</p>
+          </article>
+
+          <article class="feat-card">
+            <div class="feat-preview">
+              <div class="p-card"><span class="p-dim">🔍</span> <span style="font-size:12px">spo</span></div>
+              <div class="p-row">
+                <div class="p-card" style="flex:1;min-width:0;border-color:var(--accent)"><strong style="font-size:11.5px">Spotify</strong><div class="p-dim nowrap">Autumn Leaves · 1</div></div>
+                <div class="p-card" style="flex:1;min-width:0"><strong style="font-size:11.5px">Code</strong><div class="p-dim nowrap">main.rs · 2</div></div>
+              </div>
+            </div>
+            <h3>Alt+Tab, With Names &amp; Previews</h3>
+            <p>Live window thumbnails, instant type-to-filter search, per-card close <code>×</code>, <code>1–9</code> jump keys, <code>Del</code> to close, and <code>Esc</code> to cancel.</p>
+          </article>
+
+          <article class="feat-card">
+            <div class="feat-preview">
+              <div class="p-card" style="border-style:dashed;border-color:var(--accent);text-align:center">
+                <strong style="font-size:12.5px">Drop files onto the bar</strong>
+                <div class="p-dim">proposal.pdf · mockup.png stashed in Home</div>
+              </div>
+              <div class="p-row"><span class="p-chip">proposal.pdf ×</span><span class="p-chip">mockup.png ×</span></div>
+            </div>
+            <h3>Drag-to-Stash &amp; Hover Home</h3>
+            <p>Drop any file right onto the floating bar to hold it inside Home. Rest your cursor on the center pill (~380 ms) to unfold weather, timers, stash, and to-dos.</p>
+          </article>
+
+          <article class="feat-card">
+            <div class="feat-preview">
+              <div class="p-card">
+                <div class="p-row"><strong style="font-size:12px">December</strong><span class="p-dim">Fri 14:00</span></div>
+                <div style="margin-top:8px;font-size:12px;color:var(--accent2)">● Design review · in 12m</div>
+                <div class="p-dim" style="margin-top:4px">Type "Gym Fri 7am" + Enter</div>
+              </div>
+            </div>
+            <h3>Month Calendar &amp; Pill Takeover</h3>
+            <p>Side-by-side month grid and upcoming schedule with natural-language quick-add — events within 30 minutes automatically surface in the center pill.</p>
+          </article>
+
+          <article class="feat-card">
+            <div class="feat-preview">
+              <div class="p-card">
+                <div class="p-row"><strong style="font-size:12px">Tishrīn Files (rustyfiles)</strong><span class="p-chip active">Optional</span></div>
+                <div class="p-dim" style="margin-top:6px">Keep standard Explorer or install MIT rustyfiles in one click from Settings → General.</div>
+              </div>
+              <div class="p-row"><span class="p-chip">Auto-Updater</span><span class="p-dim">GitHub Releases</span></div>
+            </div>
+            <h3>Built-in Updater &amp; Files Toggle</h3>
+            <p>Safe self-replacing GitHub Releases auto-updater with live progress and rollback, plus an optional toggle for the MIT <code>rustyfiles</code> file manager.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 28-Widget Gallery -->
+    <section id="widgets">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow">28 Live Pinnable Widgets</div>
+          <h2>Pin only what you actually use.</h2>
+          <p>Scrollable 2-column <strong>Settings → Widgets</strong> picker. Real local sensors, SQLite persistence, and read-only API connectors — all sample figures below.</p>
+        </div>
+
+        <div class="tab-bar" role="tablist" aria-label="Widget categories">
+          <button class="chap-btn active" data-wcat="all" type="button">All (28)</button>
+          <button class="chap-btn" data-wcat="system" type="button">System &amp; Hardware</button>
+          <button class="chap-btn" data-wcat="productivity" type="button">Productivity</button>
+          <button class="chap-btn" data-wcat="weather" type="button">Weather &amp; Time</button>
+          <button class="chap-btn" data-wcat="online" type="button">Online &amp; API</button>
+        </div>
+
+        <div class="widget-grid" id="widget-grid"></div>
+      </div>
+    </section>
+
+    <!-- Comparison Table -->
+    <section id="compare">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow">Side by Side</div>
+          <h2>Faster, lighter, and completely free.</h2>
+          <p>How Tishrīn compares to default Windows 11 and paid floating-bar alternatives.</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="compare-table">
+          <thead>
+            <tr>
+              <th>Feature</th>
+              <th>Tishrīn</th>
+              <th>Windows 11</th>
+              <th>Paid Shells</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Price &amp; license</td><td class="yes">$0 · MIT Open Source</td><td>Bundled</td><td>$4.99+ · Single PC</td></tr>
+            <tr><td>Live optical glass refraction</td><td class="yes">rf-glass + DirectComposition</td><td class="no">Static Mica/Acrylic</td><td class="no">Tinted wallpaper crop</td></tr>
+            <tr><td>Memory footprint</td><td class="yes">~28–41 MB (pure Rust)</td><td>Explorer shell</td><td>Variable</td></tr>
+            <tr><td>Fullscreen game auto-hide</td><td class="yes">Automatic (0% CPU/GPU)</td><td>Taskbar only</td><td class="no">Not listed</td></tr>
+            <tr><td>Pixar-style living mascot</td><td class="yes">120 FPS cursor-tracking</td><td class="no">None</td><td class="no">Static avatar</td></tr>
+            <tr><td>Alt+Tab thumbnails &amp; filter</td><td class="yes">Live previews + type filter</td><td class="no">No filter</td><td class="yes">Yes</td></tr>
+            <tr><td>Bluetooth &amp; PS5/Xbox popups</td><td class="yes">Earbuds + DualSense + Xbox</td><td class="no">Toast only</td><td>Headphones</td></tr>
+            <tr><td>Wallhaven infinite wallpapers</td><td class="yes">Top / New / Random + History</td><td class="no">None</td><td>10 static paintings</td></tr>
+            <tr><td>Built-in auto-updater</td><td class="yes">GitHub Releases + rollback</td><td>Windows Update</td><td class="no">Not listed</td></tr>
+            <tr><td>Optional rustyfiles toggle</td><td class="yes">One-click in Settings</td><td class="no">Explorer only</td><td class="no">No</td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq">
+      <div class="container">
+        <div class="sec-head">
+          <div class="eyebrow">Questions</div>
+          <h2>Everything you need to know.</h2>
+        </div>
+        <div class="faq-list">
+          <details class="faq" open>
+            <summary>Is Tishrīn really free and open source?</summary>
+            <p>Yes. Tishrīn is licensed under the MIT license with zero paywalls, no account signup, no license key checks, and no subscriptions. Every release binary is published straight from GitHub.</p>
+          </details>
+          <details class="faq">
+            <summary>Does it slow down games or use lots of RAM?</summary>
+            <p>No. The native shell is pure Rust (Win32 + Direct2D + DirectComposition + <code>rf-glass</code>) with zero WebView2 or Chromium. It sits around 28–41 MB RAM and automatically hides and pauses rendering whenever a fullscreen or borderless game is active.</p>
+          </details>
+          <details class="faq">
+            <summary>Is my Windows taskbar safe if Tishrīn closes or crashes?</summary>
+            <p>Yes. Tishrīn restores your native Windows taskbar and work area automatically on exit, in its panic hook, and via the <code>--restore-taskbar</code> command-line flag or Settings → General button.</p>
+          </details>
+          <details class="faq">
+            <summary>Does Tishrīn collect telemetry or send my data anywhere?</summary>
+            <p>No analytics or telemetry. Network calls only happen for features you use: Open-Meteo (weather), LRCLIB (lyrics), Wallhaven (wallpapers), open.er-api.com (currency), RSS headlines, CoinGecko (crypto), GitHub Releases (updater), and any read-only API connectors you configure yourself.</p>
+          </details>
+          <details class="faq">
+            <summary>What happens if live screen capture (rf-glass) isn't supported?</summary>
+            <p>Tishrīn detects capture failures automatically and falls back cleanly to its static frosted wallpaper glass without breaking any window or panel.</p>
+          </details>
+          <details class="faq">
+            <summary>Do I have to use Tishrīn Files (rustyfiles)?</summary>
+            <p>No. Standard Windows Explorer remains the default. If you want MIT-licensed <code>rustyfiles</code>, flip the toggle or click <strong>Install Tishrīn Files</strong> inside Settings → General.</p>
+          </details>
+          <details class="faq">
+            <summary>Why is there no 2FA / OTP login-code reader?</summary>
+            <p>2FA/OTP parsing was intentionally left out to keep Tishrīn focused on fast, trustworthy desktop ergonomics instead of duplicating a real authenticator app.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download CTA -->
+    <section id="download">
+      <div class="container">
+        <div class="cta-box">
+          <h2>Give your desktop liquid glass.</h2>
+          <p>Download the standalone ~6.3 MB Windows 11 executable from GitHub Releases — no installer bloat, no admin rights required.</p>
+          <div class="hero-ctas">
+            <a class="btn btn-primary" href="https://github.com/thegamern94-art/tishrin/releases/latest" target="_blank" rel="noreferrer">Download v2.0.0-beta.8</a>
+            <a class="btn btn-ghost" href="https://github.com/thegamern94-art/tishrin" target="_blank" rel="noreferrer">Star on GitHub</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container">
+    <span>Tishrīn (تِشْرِين) · MIT Open Source · No cookies, no tracking.</span>
+    <span>Built with pure Rust, DirectComposition, and MIT <code>rf-glass</code>.</span>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
